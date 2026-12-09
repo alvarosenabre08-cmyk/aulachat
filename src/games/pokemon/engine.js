@@ -4,7 +4,6 @@
    Este archivo se carga solo al abrir un combate (pesa bastante). */
 import { Battle, Dex, Teams, extractChannelMessages } from '@pkmn/sim';
 import { TeamGenerators } from '@pkmn/randoms';
-import { Sprites } from '@pkmn/img';
 
 Teams.setGeneratorFactory(TeamGenerators);
 
@@ -69,22 +68,44 @@ export class Engine {
   linesFor(view) { return this.lines[CHANNEL[view]]; }
 }
 
-export function sprite(species, side, gen) {
+import { ABILITIES_ES, FORM_IDS, ITEMS_ES, MOVES_ES } from './es';
+
+const toID = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const SPR = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon';
+
+// Número de PokeAPI de una especie (las formas tienen su propio número)
+function pokeId(species) {
+  const sp = Dex.species.get(species);
+  return FORM_IDS[toID(sp.name)] || FORM_IDS[toID(`${sp.baseSpecies}-${sp.forme}`)] || sp.num || 0;
+}
+
+// Sprites animados (los de Showdown, alojados en PokeAPI) con imagen fija de reserva
+export function sprite(species, side) {
+  const n = pokeId(species);
+  const base = Dex.species.get(species).num;
   const back = side === 'back';
-  try {
-    return Sprites.getPokemon(species, { gen: gen <= 5 ? 'gen5ani' : 'ani', side: back ? 'p1' : 'p2' });
-  } catch {
-    return { url: '', w: 96, h: 96 };
-  }
+  return {
+    url: `${SPR}/other/showdown/${back ? 'back/' : ''}${n}.gif`,
+    fallbacks: [
+      `${SPR}/other/showdown/${back ? 'back/' : ''}${base}.gif`,
+      `${SPR}/${back ? 'back/' : ''}${n}.png`,
+      `${SPR}/${back ? 'back/' : ''}${base}.png`,
+    ],
+  };
 }
 
 export function icon(species) {
-  try { return Sprites.getPokemon(species, { gen: 'gen5' }).url; } catch { return ''; }
+  return `${SPR}/${pokeId(species)}.png`;
 }
+
+export const moveName = (m) => MOVES_ES[toID(m)] || Dex.moves.get(m).name || m;
+export const abilityName = (a) => ABILITIES_ES[toID(a)] || Dex.abilities.get(a).name || a;
+export const itemName = (i) => ITEMS_ES[toID(i)] || Dex.items.get(i).name || i;
+export const translate = { move: moveName, ability: abilityName, item: itemName };
 
 export function moveInfo(id) {
   const m = Dex.moves.get(id);
-  return { type: m.type, category: m.category, power: m.basePower, accuracy: m.accuracy === true ? '—' : m.accuracy, desc: m.shortDesc };
+  return { name: moveName(id), type: m.type, category: m.category, power: m.basePower, accuracy: m.accuracy === true ? '—' : m.accuracy, desc: m.shortDesc };
 }
 
 export function speciesTypes(name) {

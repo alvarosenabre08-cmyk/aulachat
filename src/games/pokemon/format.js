@@ -38,9 +38,20 @@ const parseHP = (s = '') => {
   const [hp, maxhp] = hpPart.split('/').map(Number);
   return { hp: hp || 0, maxhp: maxhp || 100, status: status === 'fnt' ? 'fnt' : status };
 };
-const effectName = (e = '') => e.replace(/^(move|ability|item|condition): /, '');
+const ID = { move: (x) => x, ability: (x) => x, item: (x) => x };
+let TR = ID;
+const FROM_ES = {
+  brn: 'la quemadura', psn: 'el veneno', tox: 'el veneno', Recoil: 'el retroceso', recoil: 'el retroceso',
+  Sandstorm: 'la tormenta de arena', Hail: 'el granizo', confusion: 'la confusión', 'Leech Seed': 'Drenadoras',
+};
+const effectName = (e = '') => {
+  const m = e.match(/^(move|ability|item|condition): (.*)$/);
+  if (m) return m[1] === 'condition' ? (FROM_ES[m[2]] || m[2]) : TR[m[1]](m[2]);
+  return FROM_ES[e] || TR.move(e);
+};
 
-export function parseBattle(lines, me) {
+export function parseBattle(lines, me, tr) {
+  TR = tr || ID;
   const sides = {
     p1: { name: '', active: null, team: {}, size: 6, conditions: [] },
     p2: { name: '', active: null, team: {}, size: 6, conditions: [] },
@@ -94,7 +105,7 @@ export function parseBattle(lines, me) {
       }
       case 'move': {
         const miss = kw.includes('[miss]');
-        say(`¡${who(a[2])} usa ${a[3]}!`, 'move');
+        say(`¡${who(a[2])} usa ${TR.move(a[3])}!`, 'move');
         if (miss) say(`¡El ataque falló!`);
         break;
       }
@@ -184,9 +195,9 @@ export function parseBattle(lines, me) {
         say(`¡${who(a[2])} se ha teracristalizado en tipo ${TYPES_ES[a[3]] || a[3]}!`, 'tera');
         break;
       }
-      case '-ability': say(`[${who(a[2])}: ${a[3]}]`, 'small'); break;
-      case '-item': say(`${who(a[2])} tiene ${a[3]}.`, 'small'); break;
-      case '-enditem': say(`${who(a[2])} ${kw.includes('[eat]') ? 'se come' : 'pierde'} su ${a[3]}.`, 'small'); break;
+      case '-ability': say(`[${who(a[2])}: ${TR.ability(a[3])}]`, 'small'); break;
+      case '-item': say(`${who(a[2])} tiene ${TR.item(a[3])}.`, 'small'); break;
+      case '-enditem': say(`${who(a[2])} ${kw.includes('[eat]') ? 'se come' : 'pierde'} su ${TR.item(a[3])}.`, 'small'); break;
       case '-start': {
         const eff = effectName(a[3]);
         if (eff === 'confusion') say(`¡${who(a[2])} está confuso!`);
