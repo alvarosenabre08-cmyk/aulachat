@@ -7,9 +7,9 @@ import { fmtSize } from '../lib/util';
 import { Avatar } from '../ui';
 import Picker from './Picker';
 import { PollModal } from './Poll';
-import { GameMenu } from '../games/BattleCard';
+import { GameMenu } from '../games/GameMenu';
 
-const summary = (m) => (m.text || (m.battle ? '⚔️ Reto de Pokémon' : m.poll ? `📊 ${m.poll.question}` : m.file ? `📎 ${m.file.name}` : m.gif ? 'GIF' : m.sticker ? 'Sticker' : '')).slice(0, 100);
+const summary = (m) => (m.text || (m.game ? '🎮 Partida' : m.battle ? '⚔️ Reto de Pokémon' : m.poll ? `📊 ${m.poll.question}` : m.file ? `📎 ${m.file.name}` : m.gif ? 'GIF' : m.sticker ? 'Sticker' : '')).slice(0, 100);
 
 export default function Composer({ ctx, channel, channelLabel, replyTo, setReplyTo, pending, setPending, insertRef, placeholder }) {
   const [text, setText] = useState('');

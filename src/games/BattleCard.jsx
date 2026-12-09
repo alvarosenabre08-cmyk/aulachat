@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
-import { collection, doc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { Modal } from '../ui';
-import { FORMATS, formatLabel, randomSeed } from './pokemon/formats';
+import { formatLabel } from './pokemon/formats';
 import { loadPending } from './pokemon/pending';
 
 /* Tarjeta del reto en el chat (no carga el simulador: es ligera). */
@@ -66,46 +65,5 @@ export function BattleCard({ ctx, battleId }) {
         {b.status === 'done' && <button className="btn small ghost" onClick={() => ctx.openBattle(battleId)}>Ver repetición</button>}
       </div>
     </div>
-  );
-}
-
-/* Menú de juegos (botón 🎮 del chat) */
-export function GameMenu({ ctx, onClose, post }) {
-  const [format, setFormat] = useState(FORMATS[0].id);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-
-  async function create() {
-    setBusy(true); setErr('');
-    try {
-      const ref = doc(collection(db, ...ctx.base, 'battles'));
-      await setDoc(ref, {
-        format, seed: randomSeed(), t1: randomSeed(), t2: randomSeed(),
-        p1: { uid: ctx.user.uid, name: ctx.profile.name.slice(0, 24) }, p2: null,
-        status: 'open', winner: '', forfeit: '', createdAt: serverTimestamp(),
-      });
-      await post({ battle: { id: ref.id, format } });
-      onClose();
-    } catch (e) { setErr(e.message); setBusy(false); }
-  }
-
-  return (
-    <Modal title="🎮 Juegos" onClose={onClose}>
-      <div className="game-option">
-        <div className="game-option-icon">⚔️</div>
-        <div>
-          <div className="perm-name">Pokémon Random Battle</div>
-          <div className="hint">Combate 1 contra 1 con equipos aleatorios, con el simulador de Pokémon Showdown. El primero que acepte es tu rival y el resto puede mirar.</div>
-          <select className="game-select" value={format} onChange={(e) => setFormat(e.target.value)}>
-            {FORMATS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
-          </select>
-        </div>
-      </div>
-      {err && <div className="alert">{err}</div>}
-      <div className="row-end">
-        <button className="btn ghost" onClick={onClose}>Cancelar</button>
-        <button className="btn" disabled={busy} onClick={create}>{busy ? 'Creando…' : '⚔️ Lanzar reto'}</button>
-      </div>
-    </Modal>
   );
 }

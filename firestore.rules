@@ -82,7 +82,7 @@ service cloud.firestore {
           match /messages/{msgId} {
             allow read: if signedIn() && hasKey(roomId, key);
             allow create: if signedIn() && hasKey(roomId, key)
-              && request.resource.data.keys().hasOnly(['uid', 'name', 'color', 'text', 'file', 'gif', 'sticker', 'reply', 'poll', 'battle', 'createdAt'])
+              && request.resource.data.keys().hasOnly(['uid', 'name', 'color', 'text', 'file', 'gif', 'sticker', 'reply', 'poll', 'battle', 'game', 'createdAt'])
               && request.resource.data.uid == request.auth.uid
               && okString(request.resource.data.name, 1, 24)
               && okString(request.resource.data.color, 4, 9)
@@ -92,7 +92,8 @@ service cloud.firestore {
                   || request.resource.data.get('gif', null) is map
                   || request.resource.data.get('sticker', null) is map
                   || request.resource.data.get('poll', null) is map
-                  || request.resource.data.get('battle', null) is map)
+                  || request.resource.data.get('battle', null) is map
+                  || request.resource.data.get('game', null) is map)
               && (!('poll' in request.resource.data)
                   || (request.resource.data.poll.options is list
                       && request.resource.data.poll.options.size() >= 2
@@ -259,6 +260,45 @@ service cloud.firestore {
               && ((get(/databases/$(database)/documents/rooms/$(roomId)/keys/$(key)/battles/$(bid)).data.p1.uid == request.auth.uid && stepOk('p1'))
                   || (get(/databases/$(database)/documents/rooms/$(roomId)/keys/$(key)/battles/$(bid)).data.p2.uid == request.auth.uid && stepOk('p2')));
             allow delete: if false;
+          }
+        }
+
+        /* ---------- juegos: 4 en raya, ajedrez, quiz, dibuja y adivina ---------- */
+        match /games/{gid} {
+          allow read: if signedIn() && hasKey(roomId, key);
+          allow create: if signedIn() && hasKey(roomId, key)
+            && request.resource.data.keys().hasOnly(['type', 'host', 'players', 'playerIds', 'max', 'status', 'state', 'winner', 'createdAt'])
+            && request.resource.data.type in ['c4', 'chess', 'quiz', 'draw']
+            && request.resource.data.host.uid == request.auth.uid
+            && request.resource.data.playerIds == [request.auth.uid]
+            && request.resource.data.status == 'open'
+            && request.resource.data.max is int && request.resource.data.max <= 40
+            && request.resource.data.createdAt == request.time;
+          allow update: if signedIn() && hasKey(roomId, key)
+            && changed().hasOnly(['players', 'playerIds', 'status', 'state', 'winner'])
+            && (
+              // los que juegan
+              (request.auth.uid in resource.data.playerIds
+                && request.resource.data.playerIds == resource.data.playerIds)
+              // unirse mientras está abierta y queda sitio
+              || (resource.data.status == 'open'
+                && !(request.auth.uid in resource.data.playerIds)
+                && request.resource.data.playerIds == resource.data.playerIds.concat([request.auth.uid])
+                && request.resource.data.playerIds.size() <= resource.data.max
+                && changed().hasOnly(['players', 'playerIds', 'status'])
+                && (request.resource.data.status == 'open'
+                    || (request.resource.data.status == 'active' && resource.data.max == 2)))
+            );
+          allow delete: if false;
+
+          // respuestas del quiz (una por persona y pregunta)
+          match /answers/{aid} {
+            allow read: if signedIn() && hasKey(roomId, key);
+            allow create: if signedIn() && hasKey(roomId, key)
+              && request.resource.data.uid == request.auth.uid
+              && aid == request.auth.uid + '_' + string(request.resource.data.q)
+              && request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)/keys/$(key)/games/$(gid)).data.playerIds;
+            allow update, delete: if false;
           }
         }
 
