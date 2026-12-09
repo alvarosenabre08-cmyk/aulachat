@@ -24,6 +24,13 @@ service cloud.firestore {
     function can(r, k, p) { return isAdmin(r, k) || permsOf(r, k).get(p, false) == true; }
     function okString(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
     function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function stepOk(side) {
+      return (resource == null
+          && request.resource.data.keys().hasOnly([side + 'h', side + 'c', side + 's']))
+        || (resource != null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([side + 'h', side + 'c', side + 's'])
+          && (!((side + 'h') in resource.data) || request.resource.data[side + 'h'] == resource.data[side + 'h']));
+    }
     function giphyUrl(u) { return u is string && u.matches('https://(media[0-9]*|i)[.]giphy[.]com/.*'); }
 
     match /rooms/{roomId} {
@@ -75,7 +82,7 @@ service cloud.firestore {
           match /messages/{msgId} {
             allow read: if signedIn() && hasKey(roomId, key);
             allow create: if signedIn() && hasKey(roomId, key)
-              && request.resource.data.keys().hasOnly(['uid', 'name', 'color', 'text', 'file', 'gif', 'sticker', 'reply', 'poll', 'createdAt'])
+              && request.resource.data.keys().hasOnly(['uid', 'name', 'color', 'text', 'file', 'gif', 'sticker', 'reply', 'poll', 'battle', 'createdAt'])
               && request.resource.data.uid == request.auth.uid
               && okString(request.resource.data.name, 1, 24)
               && okString(request.resource.data.color, 4, 9)
@@ -84,7 +91,8 @@ service cloud.firestore {
                   || request.resource.data.get('file', null) is map
                   || request.resource.data.get('gif', null) is map
                   || request.resource.data.get('sticker', null) is map
-                  || request.resource.data.get('poll', null) is map)
+                  || request.resource.data.get('poll', null) is map
+                  || request.resource.data.get('battle', null) is map)
               && (!('poll' in request.resource.data)
                   || (request.resource.data.poll.options is list
                       && request.resource.data.poll.options.size() >= 2
@@ -209,6 +217,49 @@ service cloud.firestore {
             && request.resource.data.roles is list && request.resource.data.roles.size() <= 25
             && request.resource.data.perms is map;
           allow delete: if signedIn() && hasKey(roomId, key) && (isAdmin(roomId, key) || can(roomId, key, 'kickBan'));
+        }
+
+        /* ---------- combates de Pokémon (Random Battle) ---------- */
+        match /battles/{bid} {
+          allow read: if signedIn() && hasKey(roomId, key);
+          allow create: if signedIn() && hasKey(roomId, key)
+            && request.resource.data.keys().hasOnly(['format', 'seed', 't1', 't2', 'p1', 'p2', 'status', 'winner', 'forfeit', 'createdAt'])
+            && request.resource.data.p1.uid == request.auth.uid
+            && okString(request.resource.data.p1.name, 1, 24)
+            && request.resource.data.p2 == null
+            && request.resource.data.status == 'open'
+            && okString(request.resource.data.format, 5, 40)
+            && request.resource.data.seed is list && request.resource.data.t1 is list && request.resource.data.t2 is list
+            && request.resource.data.createdAt == request.time;
+          allow update: if signedIn() && hasKey(roomId, key) && (
+            // aceptar el reto (cualquiera menos el que lo lanzó)
+            (resource.data.status == 'open' && resource.data.p1.uid != request.auth.uid
+              && changed().hasOnly(['p2', 'status'])
+              && request.resource.data.p2.uid == request.auth.uid
+              && okString(request.resource.data.p2.name, 1, 24)
+              && request.resource.data.status == 'active')
+            // cancelar el reto (el que lo lanzó)
+            || (resource.data.status == 'open' && resource.data.p1.uid == request.auth.uid
+              && changed().hasOnly(['status']) && request.resource.data.status == 'cancelled')
+            // terminar o rendirse (solo los jugadores)
+            || (resource.data.status == 'active'
+              && request.auth.uid in [resource.data.p1.uid, resource.data.p2.uid]
+              && ((changed().hasOnly(['status', 'winner']) && request.resource.data.status == 'done')
+                  || (changed().hasOnly(['forfeit'])
+                      && ((request.resource.data.forfeit == 'p1' && resource.data.p1.uid == request.auth.uid)
+                          || (request.resource.data.forfeit == 'p2' && resource.data.p2.uid == request.auth.uid)))))
+          );
+          allow delete: if false;
+
+          // Elecciones de cada turno: primero el hash ("sobre cerrado") y luego se revela.
+          match /steps/{step} {
+            allow read: if signedIn() && hasKey(roomId, key);
+            allow create, update: if signedIn() && hasKey(roomId, key)
+              && get(/databases/$(database)/documents/rooms/$(roomId)/keys/$(key)/battles/$(bid)).data.status == 'active'
+              && ((get(/databases/$(database)/documents/rooms/$(roomId)/keys/$(key)/battles/$(bid)).data.p1.uid == request.auth.uid && stepOk('p1'))
+                  || (get(/databases/$(database)/documents/rooms/$(roomId)/keys/$(key)/battles/$(bid)).data.p2.uid == request.auth.uid && stepOk('p2')));
+            allow delete: if false;
+          }
         }
 
         /* ---------- stickers de la sala ---------- */

@@ -7,8 +7,9 @@ import { fmtSize } from '../lib/util';
 import { Avatar } from '../ui';
 import Picker from './Picker';
 import { PollModal } from './Poll';
+import { GameMenu } from '../games/BattleCard';
 
-const summary = (m) => (m.text || (m.poll ? `📊 ${m.poll.question}` : m.file ? `📎 ${m.file.name}` : m.gif ? 'GIF' : m.sticker ? 'Sticker' : '')).slice(0, 100);
+const summary = (m) => (m.text || (m.battle ? '⚔️ Reto de Pokémon' : m.poll ? `📊 ${m.poll.question}` : m.file ? `📎 ${m.file.name}` : m.gif ? 'GIF' : m.sticker ? 'Sticker' : '')).slice(0, 100);
 
 export default function Composer({ ctx, channel, channelLabel, replyTo, setReplyTo, pending, setPending, insertRef, placeholder }) {
   const [text, setText] = useState('');
@@ -16,6 +17,7 @@ export default function Composer({ ctx, channel, channelLabel, replyTo, setReply
   const [picker, setPicker] = useState(null); // 'emoji' | 'gif' | 'sticker'
   const [mentionIdx, setMentionIdx] = useState(0);
   const [pollOpen, setPollOpen] = useState(false);
+  const [games, setGames] = useState(false);
   const [rec, setRec] = useState(null); // { recorder, start, chunks }
   const [recSecs, setRecSecs] = useState(0);
   const fileInput = useRef(null);
@@ -197,6 +199,7 @@ export default function Composer({ ctx, channel, channelLabel, replyTo, setReply
           <button className="btn small" onClick={() => stopRec(true)}>Enviar 🎤</button>
         </div>
       )}
+      {games && <GameMenu ctx={ctx} onClose={() => setGames(false)} post={post} />}
       {pollOpen && <PollModal onClose={() => setPollOpen(false)} onCreate={(poll) => post({ poll })} />}
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <input ref={fileInput} type="file" hidden onChange={(e) => { pickFile(e.target.files[0]); e.target.value = ''; }} />
@@ -225,6 +228,7 @@ export default function Composer({ ctx, channel, channelLabel, replyTo, setReply
           <button type="button" className="icon-btn picker-toggle" title="Stickers" onClick={() => setPicker(picker === 'sticker' ? null : 'sticker')}>🗒️</button>
           <button type="button" className="icon-btn picker-toggle" title="Emojis" onClick={() => setPicker(picker === 'emoji' ? null : 'emoji')}>😀</button>
           <button type="button" className="icon-btn" title="Crear encuesta" onClick={() => setPollOpen(true)}>📊</button>
+          <button type="button" className="icon-btn" title="Juegos" onClick={() => setGames(true)}>🎮</button>
           {window.MediaRecorder && (
             <button type="button" className="icon-btn" title="Mensaje de voz" disabled={!!rec || progress !== null} onClick={startRec}>🎤</button>
           )}

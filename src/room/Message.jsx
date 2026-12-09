@@ -9,6 +9,7 @@ import { QUICK_REACTIONS } from '../lib/emojis';
 import { fullDate, hhmm } from '../lib/util';
 import { isFav, toggleFav, useFavorites } from '../lib/favorites';
 import { PollView } from './Poll';
+import { BattleCard } from '../games/BattleCard';
 
 function FavWrap({ type, item, children }) {
   const favs = useFavorites();
@@ -119,6 +120,7 @@ export default function Message({ m, grouped, ctx, channel, onReply, onReactPick
             <iframe className="yt" src={`https://www.youtube-nocookie.com/embed/${youtubeId(m.text)}`} title="YouTube"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen loading="lazy" />
           )}
+          {m.battle && <BattleCard ctx={ctx} battleId={m.battle.id} />}
           {m.poll && <PollView m={m} msgRef={ref} ctx={ctx} canClose={mine || manage} />}
           {m.file && <Attachment base={ctx.base} file={m.file} />}
           {m.gif && (

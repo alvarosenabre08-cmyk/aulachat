@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addDoc, collection, deleteDoc, doc, getDocs, limitToLast, onSnapshot, orderBy, query,
   serverTimestamp, setDoc, updateDoc, where,
@@ -18,6 +18,8 @@ import { ChannelSettings, MemberList, PinnedPanel } from './Panels';
 import ProfileCard from '../user/ProfileCard';
 import UserBar from '../user/UserBar';
 import { useStatuses } from '../lib/status';
+
+const BattleView = lazy(() => import('../games/pokemon/BattleView'));
 
 export default function RoomView({ room: initialRoom, keyHash, user, profile, state, quiet, sound, onSettings, openDm, onLeave, onForget }) {
   const roomId = initialRoom.id;
@@ -51,6 +53,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
   const [flash, setFlash] = useState(null);
   const [err, setErr] = useState('');
   const [search, setSearch] = useState('');
+  const [battleOpen, setBattleOpen] = useState(null);
   const [pins, setPins] = useState([]);
   const [pinIdx, setPinIdx] = useState(0);
   const [unseen, setUnseen] = useState(0);
@@ -225,7 +228,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
 
   const ctx = {
     base, roomId, keyHash, user, profile, isOwner, perms: myPerms, ownerUid: room.ownerUid,
-    roles, assigns, members, memberList, stickers, rolesOf, colorOf, setErr, setSound: () => {}, bumpActivity, jumpTo,
+    roles, assigns, members, memberList, stickers, rolesOf, colorOf, setErr, setSound: () => {}, bumpActivity, jumpTo, openBattle: setBattleOpen,
     md: { me: profile.name, names: memberList.map((m) => m.name).sort((a, b) => b.length - a.length) },
   };
 
@@ -378,7 +381,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
 
         {pins.length > 0 && (() => {
           const pm = pins[Math.min(pinIdx, pins.length - 1)];
-          const preview = pm.text || (pm.poll ? `📊 ${pm.poll.question}` : pm.file ? `📎 ${pm.file.name}` : pm.gif ? 'GIF' : pm.sticker ? 'Sticker' : '');
+          const preview = pm.text || (pm.battle ? '⚔️ Reto de Pokémon' : pm.poll ? `📊 ${pm.poll.question}` : pm.file ? `📎 ${pm.file.name}` : pm.gif ? 'GIF' : pm.sticker ? 'Sticker' : '');
           return (
             <div className="pin-bar">
               <span className="pin-icon">📌</span>
@@ -460,6 +463,11 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
         />
       )}
       {settings && <RoomSettings ctx={ctx} room={room} onClose={() => setSettings(false)} onDeleteRoom={removeRoom} />}
+      {battleOpen && (
+        <Suspense fallback={<div className="overlay"><div className="pk-center muted">Cargando…</div></div>}>
+          <BattleView base={base} bid={battleOpen} uid={user.uid} onClose={() => setBattleOpen(null)} />
+        </Suspense>
+      )}
       {pinned && <PinnedPanel ctx={ctx} channel={active} channelLabel={label} onClose={() => setPinned(false)} onJump={jumpTo} />}
       {profileUid && (
         <ProfileCard ctx={ctx} uid={profileUid} me={user.uid} state={statuses?.[profileUid]} onClose={() => setProfileUid(null)}

@@ -64,6 +64,15 @@ sala se guardan *dentro* de ese código. Las reglas de Firestore impiden listar 
 así que sin la contraseña no hay forma de llegar a los mensajes. La lista de salas (nombre y
 descripción) sí la ve todo el mundo, así que no pongas nada privado ahí.
 
+## Juegos: Pokémon Random Battle
+
+Botón 🎮 del chat → lanzas un reto y el primero que lo acepta es tu rival; el resto puede mirar.
+Usa el simulador oficial de Pokémon Showdown (`@pkmn/sim`, `@pkmn/randoms`, licencia MIT) y los
+sprites de Showdown. Cada navegador reproduce el combate con la misma semilla y las mismas
+elecciones (así no hace falta servidor) y las elecciones van en "sobre cerrado" (hash) para que
+nadie vea lo que eligió el otro. Pokémon es © Nintendo / Game Freak / The Pokémon Company:
+úsalo solo para jugar en privado.
+
 ## Archivos
 
 | Archivo | Qué es |

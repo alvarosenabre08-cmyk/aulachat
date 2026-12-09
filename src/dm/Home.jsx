@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, doc, getDoc, limitToLast, onSnapshot, orderBy, query, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Avatar, JumpToBottom, Modal } from '../ui';
@@ -13,6 +13,8 @@ import ProfileCard from '../user/ProfileCard';
 import Message from '../room/Message';
 import Composer from '../room/Composer';
 import Picker from '../room/Picker';
+
+const BattleView = lazy(() => import('../games/pokemon/BattleView'));
 
 // Perfiles de varios usuarios en directo.
 export function useProfiles(uids) {
@@ -148,6 +150,7 @@ function DmView({ dm, uid, profile, other, otherState, statuses, quiet, sound, o
   const [profileUid, setProfileUid] = useState(null);
   const [err, setErr] = useState('');
   const [flash, setFlash] = useState(null);
+  const [battleOpen, setBattleOpen] = useState(null);
   const listRef = useRef(null);
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
@@ -200,7 +203,7 @@ function DmView({ dm, uid, profile, other, otherState, statuses, quiet, sound, o
   const ctx = {
     base, roomId: 'dm', keyHash: dm.id, user: { uid }, profile, isOwner: false, perms: emptyPerms(), ownerUid: null,
     roles: [], assigns: {}, members, memberList: Object.values(members), stickers: [],
-    rolesOf: () => [], colorOf: (u, f) => members[u]?.color || f, setErr, setSound: () => {},
+    rolesOf: () => [], colorOf: (u, f) => members[u]?.color || f, setErr, setSound: () => {}, openBattle: setBattleOpen,
     bumpActivity: () => updateDoc(doc(db, 'dms', dm.id), { lastAt: serverTimestamp(), lastUid: uid }).catch(() => {}),
     jumpTo: (id) => {
       const el = document.getElementById(`msg-${id}`);
@@ -266,6 +269,11 @@ function DmView({ dm, uid, profile, other, otherState, statuses, quiet, sound, o
       <div className="typing">
         {otherTyping ? <><span className="dots"><i /><i /><i /></span><b>{other?.displayName}</b> está escribiendo…</> : null}
       </div>
+      {battleOpen && (
+        <Suspense fallback={null}>
+          <BattleView base={base} bid={battleOpen} uid={uid} onClose={() => setBattleOpen(null)} />
+        </Suspense>
+      )}
       {profileUid && (
         <ProfileCard uid={profileUid} me={uid} state={statuses?.[profileUid] || (profileUid === uid ? profile.status : undefined)}
           onClose={() => setProfileUid(null)} onMessage={openDm} />
