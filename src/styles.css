@@ -180,6 +180,8 @@ input:focus, textarea:focus { border-color: var(--accent); }
 /* ===================== estilo Discord: extras ===================== */
 .modal.wide { max-width: 860px; padding: 0; overflow: hidden; }
 .modal .card { border: 0; padding: 0; background: none; max-width: none; }
+.crash { max-width: 560px; }
+.crash-msg { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; color: #ffb4b6; }
 .row-start { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .row-start input { flex: 1; min-width: 160px; }
 .small-pad { padding: 8px; }

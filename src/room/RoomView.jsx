@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addDoc, collection, deleteDoc, doc, getDocs, limitToLast, onSnapshot, orderBy, query,
   serverTimestamp, setDoc, updateDoc, where,
@@ -6,7 +6,7 @@ import {
 import { onValue, ref as rref, serverTimestamp as rnow, set as rset } from 'firebase/database';
 import { db, rtdb } from '../firebase';
 import { MAX_FILE, removeFile } from '../lib/files';
-import { JumpToBottom } from '../ui';
+import { ErrorBoundary, JumpToBottom, lazyRetry } from '../ui';
 import { can, emptyPerms } from '../lib/perms';
 import { mentionsMe } from '../lib/markdown';
 import { beep, channelName, dayLabel, store, toDate } from '../lib/util';
@@ -19,8 +19,8 @@ import ProfileCard from '../user/ProfileCard';
 import UserBar from '../user/UserBar';
 import { useStatuses } from '../lib/status';
 
-const BattleView = lazy(() => import('../games/pokemon/BattleView'));
-const GameView = lazy(() => import('../games/GameView'));
+const BattleView = lazyRetry(() => import('../games/pokemon/BattleView'));
+const GameView = lazyRetry(() => import('../games/GameView'));
 
 export default function RoomView({ room: initialRoom, keyHash, user, profile, state, quiet, sound, onSettings, openDm, onLeave, onForget }) {
   const roomId = initialRoom.id;
@@ -217,7 +217,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
     return roles.filter((r) => ids.includes(r.id)); // ya van ordenados de mayor a menor
   }, [roles, assigns]);
   const colorOf = useCallback((uid, fallback) => rolesOf(uid).find((r) => r.color)?.color || members[uid]?.color || fallback, [rolesOf, members]);
-  const memberList = useMemo(() => Object.values(members).sort((a, b) => a.name.localeCompare(b.name)), [members]);
+  const memberList = useMemo(() => Object.values(members).map((m) => ({ ...m, name: m.name || 'Usuario' })).sort((a, b) => a.name.localeCompare(b.name)), [members]);
   const statuses = useStatuses(Object.keys(members));
   const online = statuses ? new Set(Object.keys(members).filter((u) => ['online', 'idle', 'dnd'].includes(statuses[u]))) : null;
 
@@ -231,7 +231,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
   const ctx = {
     base, roomId, keyHash, user, profile, isOwner, perms: myPerms, ownerUid: room.ownerUid,
     roles, assigns, members, memberList, stickers, rolesOf, colorOf, setErr, setSound: () => {}, bumpActivity, jumpTo, openBattle: setBattleOpen, openGame: setGameOpen,
-    md: { me: profile.name, names: memberList.map((m) => m.name).sort((a, b) => b.length - a.length) },
+    md: { me: profile.name || '', names: memberList.map((m) => m.name).filter(Boolean).sort((a, b) => b.length - a.length) },
   };
 
   /* ----- canales ----- */
@@ -466,14 +466,14 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
       )}
       {settings && <RoomSettings ctx={ctx} room={room} onClose={() => setSettings(false)} onDeleteRoom={removeRoom} />}
       {battleOpen && (
-        <Suspense fallback={<div className="overlay"><div className="pk-center muted">Cargando…</div></div>}>
+        <ErrorBoundary inline onReset={() => setBattleOpen(null)}><Suspense fallback={<div className="overlay"><div className="pk-center muted">Cargando…</div></div>}>
           <BattleView base={base} bid={battleOpen} uid={user.uid} onClose={() => setBattleOpen(null)} />
-        </Suspense>
+        </Suspense></ErrorBoundary>
       )}
       {gameOpen && (
-        <Suspense fallback={null}>
+        <ErrorBoundary inline onReset={() => setGameOpen(null)}><Suspense fallback={null}>
           <GameView base={base} gid={gameOpen} uid={user.uid} profile={profile} onClose={() => setGameOpen(null)} />
-        </Suspense>
+        </Suspense></ErrorBoundary>
       )}
       {pinned && <PinnedPanel ctx={ctx} channel={active} channelLabel={label} onClose={() => setPinned(false)} onJump={jumpTo} />}
       {profileUid && (

@@ -8,7 +8,7 @@ import { channelName, hhmm, toDate } from '../lib/util';
 
 /* ---------- lista de miembros (agrupada por rol, como Discord) ---------- */
 export function MemberList({ ctx, statuses, open, onOpenProfile }) {
-  const all = Object.values(ctx.members).sort((a, b) => a.name.localeCompare(b.name));
+  const all = Object.values(ctx.members).map((m) => ({ ...m, name: m.name || 'Usuario' })).sort((a, b) => a.name.localeCompare(b.name));
   const isOn = (m) => (statuses ? isOnline(statuses, m.uid) : true);
   const on = all.filter(isOn);
   const off = all.filter((m) => !isOn(m));

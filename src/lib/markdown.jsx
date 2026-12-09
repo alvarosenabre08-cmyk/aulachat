@@ -31,7 +31,7 @@ function Spoiler({ children }) {
 function matchMention(text, at, ctx) {
   const rest = text.slice(at + 1).toLowerCase();
   if (rest.startsWith('everyone')) return { len: 9, label: '@everyone', everyone: true };
-  const name = ctx.names.find((n) => rest.startsWith(n.toLowerCase()));
+  const name = (ctx.names || []).find((n) => n && rest.startsWith(n.toLowerCase()));
   if (name) return { len: name.length + 1, label: `@${name}`, name };
   return null;
 }
@@ -61,7 +61,7 @@ function inline(text, ctx) {
       const men = matchMention(text, m.index, ctx);
       if (!men) { node = '@'; break; }
       after = text.slice(m.index + men.len);
-      const me = men.everyone || men.name.toLowerCase() === ctx.me.toLowerCase();
+      const me = men.everyone || men.name.toLowerCase() === (ctx.me || '').toLowerCase();
       node = <span key={k++} className={`mention ${me ? 'me' : ''}`}>{men.label}</span>;
       break;
     }

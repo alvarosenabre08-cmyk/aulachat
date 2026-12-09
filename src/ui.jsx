@@ -1,3 +1,5 @@
+import { Component, lazy } from 'react';
+
 export function Avatar({ name, color, src, size = 40, onClick }) {
   const style = { width: size, height: size, fontSize: size * 0.45 };
   if (src) {
@@ -49,3 +51,47 @@ export function JumpToBottom({ show, count, onClick }) {
     </div>
   );
 }
+
+/* ---------- si algo falla, avisar en vez de dejar la pantalla en negro ---------- */
+
+const isChunkError = (e) => /dynamically imported module|Importing a module script failed|Failed to fetch|ChunkLoadError|Loading chunk/i.test(String(e?.message || e));
+
+export class ErrorBoundary extends Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error) {
+    // si es porque hay una versión nueva publicada, recargar una vez
+    if (isChunkError(error) && !sessionStorage.getItem('aulachat.reloaded')) {
+      sessionStorage.setItem('aulachat.reloaded', '1');
+      location.reload();
+    }
+  }
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    const reset = () => { this.setState({ error: null }); this.props.onReset?.(); };
+    return (
+      <div className={this.props.inline ? 'overlay' : 'center'}>
+        <div className="card crash">
+          <h2>😵 Algo ha fallado</h2>
+          <p className="muted">{isChunkError(error) ? 'Hay una versión nueva de AulaChat. Recarga la página para usarla.' : 'Si se repite, haz una captura de esto y pásasela a quien lleva el chat.'}</p>
+          <pre className="crash-msg">{String(error?.message || error).slice(0, 400)}{'\n'}{String(error?.stack || '').split('\n').slice(1, 4).join('\n')}</pre>
+          <div className="row-end">
+            {this.props.onReset && <button className="btn ghost" onClick={reset}>Cerrar</button>}
+            <button className="btn" onClick={() => location.reload()}>🔄 Recargar</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
+
+// lazy() que, si la pieza ya no existe (versión nueva), recarga la página una vez
+export const lazyRetry = (fn) => lazy(() => fn().catch((e) => {
+  if (isChunkError(e) && !sessionStorage.getItem('aulachat.reloaded')) {
+    sessionStorage.setItem('aulachat.reloaded', '1');
+    location.reload();
+    return new Promise(() => {});
+  }
+  throw e;
+}));

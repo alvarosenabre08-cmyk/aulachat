@@ -7,7 +7,7 @@ import {
 import { onDisconnect, onValue, ref as rref, serverTimestamp as rnow, set as rset } from 'firebase/database';
 import { auth, db, rtdb, configured, hashKey } from './firebase';
 import { beep, setHash, store } from './lib/util';
-import { Modal, RoomIcon } from './ui';
+import { ErrorBoundary, Modal, RoomIcon } from './ui';
 import AuthScreen, { ensureProfile } from './auth/AuthScreen';
 import UserSettings from './user/UserSettings';
 import RoomView from './room/RoomView';
@@ -191,6 +191,7 @@ function Shell({ user, profile }) {
 
       <div className="shell-main">
         {view.type === 'room' && (
+          <ErrorBoundary key={view.room.id} onReset={() => setView({ type: 'home' })}>
           <RoomView
             key={view.room.id}
             room={view.room}
@@ -200,6 +201,7 @@ function Shell({ user, profile }) {
             onLeave={leave}
             onForget={() => forgetRoom(view.room.id)}
           />
+          </ErrorBoundary>
         )}
         {view.type === 'home' && (
           <Home {...common} dms={dms} active={view.dm} unread={unreadDms.map((d) => d.id)}

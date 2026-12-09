@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, doc, getDoc, limitToLast, onSnapshot, orderBy, query, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { Avatar, JumpToBottom, Modal } from '../ui';
+import { Avatar, ErrorBoundary, JumpToBottom, lazyRetry, Modal } from '../ui';
 import { emptyPerms } from '../lib/perms';
 import { MAX_FILE } from '../lib/files';
 import { isOnline, StatusDot, useStatuses } from '../lib/status';
@@ -14,8 +14,8 @@ import Message from '../room/Message';
 import Composer from '../room/Composer';
 import Picker from '../room/Picker';
 
-const BattleView = lazy(() => import('../games/pokemon/BattleView'));
-const GameView = lazy(() => import('../games/GameView'));
+const BattleView = lazyRetry(() => import('../games/pokemon/BattleView'));
+const GameView = lazyRetry(() => import('../games/GameView'));
 
 // Perfiles de varios usuarios en directo.
 export function useProfiles(uids) {
@@ -272,14 +272,14 @@ function DmView({ dm, uid, profile, other, otherState, statuses, quiet, sound, o
         {otherTyping ? <><span className="dots"><i /><i /><i /></span><b>{other?.displayName}</b> está escribiendo…</> : null}
       </div>
       {battleOpen && (
-        <Suspense fallback={null}>
+        <ErrorBoundary inline onReset={() => setBattleOpen(null)}><Suspense fallback={null}>
           <BattleView base={base} bid={battleOpen} uid={uid} onClose={() => setBattleOpen(null)} />
-        </Suspense>
+        </Suspense></ErrorBoundary>
       )}
       {gameOpen && (
-        <Suspense fallback={null}>
+        <ErrorBoundary inline onReset={() => setGameOpen(null)}><Suspense fallback={null}>
           <GameView base={base} gid={gameOpen} uid={uid} profile={profile} onClose={() => setGameOpen(null)} />
-        </Suspense>
+        </Suspense></ErrorBoundary>
       )}
       {profileUid && (
         <ProfileCard uid={profileUid} me={uid} state={statuses?.[profileUid] || (profileUid === uid ? profile.status : undefined)}
