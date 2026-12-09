@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addDoc, collection, deleteDoc, doc, getDocs, limitToLast, onSnapshot, orderBy, query,
-  serverTimestamp, setDoc, updateDoc,
+  serverTimestamp, setDoc, updateDoc, where,
 } from 'firebase/firestore';
 import { onValue, ref as rref, serverTimestamp as rnow, set as rset } from 'firebase/database';
 import { db, rtdb } from '../firebase';
 import { MAX_FILE, removeFile } from '../lib/files';
+import { JumpToBottom } from '../ui';
 import { can, emptyPerms } from '../lib/perms';
 import { mentionsMe } from '../lib/markdown';
 import { beep, channelName, dayLabel, store, toDate } from '../lib/util';
@@ -50,10 +51,14 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
   const [flash, setFlash] = useState(null);
   const [err, setErr] = useState('');
   const [search, setSearch] = useState('');
+  const [pins, setPins] = useState([]);
+  const [pinIdx, setPinIdx] = useState(0);
   const [unseen, setUnseen] = useState(0);
 
   const listRef = useRef(null);
   const stick = useRef(true); // ¿estás abajo del todo? (para seguir los mensajes nuevos)
+  const [atBottom, setAtBottom] = useState(true);
+  const [newCount, setNewCount] = useState(0);
   const insertRef = useRef(() => {});
   const lastMsgId = useRef(null);
 
@@ -111,6 +116,15 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
     );
   }, [base, active]);
 
+  // mensajes fijados del canal (el último fijado, el primero)
+  useEffect(() => {
+    setPins([]); setPinIdx(0);
+    return onSnapshot(query(collection(db, ...base, 'channels', active, 'messages'), where('pinned', '==', true)),
+      (s) => setPins(s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }))
+        .sort((a, b) => (b.pinnedAt?.toMillis?.() || b.createdAt?.toMillis?.() || 0) - (a.pinnedAt?.toMillis?.() || a.createdAt?.toMillis?.() || 0))),
+      () => {});
+  }, [base, active]);
+
   /* ----- Realtime Database: conectados, escribiendo, actividad ----- */
   useEffect(() => {
     if (!rtdb) return undefined;
@@ -146,6 +160,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
     const last = messages.at(-1);
     if (!last) return;
     if (lastMsgId.current && last.id !== lastMsgId.current && last.uid !== user.uid) {
+      if (!stick.current) setNewCount((n) => n + 1);
       const mention = mentionsMe(last.text, profile.name);
       if (document.hidden) setUnseen((n) => n + 1);
       if (sound && !quiet && (document.hidden || mention)) beep();
@@ -161,7 +176,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
   useEffect(() => { document.title = `${unseen ? `(${unseen}) ` : ''}${room.name} · AulaChat`; }, [unseen, room.name]);
 
   // al cambiar de canal, empezar abajo del todo (en el último mensaje)
-  useEffect(() => { stick.current = true; }, [active]);
+  useEffect(() => { stick.current = true; setAtBottom(true); setNewCount(0); }, [active]);
 
   // bajar al último mensaje si ya estabas abajo o lo has enviado tú
   useEffect(() => {
@@ -170,12 +185,20 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
     if (stick.current || messages.at(-1)?.uid === user.uid) {
       el.scrollTop = el.scrollHeight;
       stick.current = true;
+      setAtBottom(true); setNewCount(0);
     }
   }, [messages, user.uid]);
 
   const onScroll = (e) => {
     const el = e.currentTarget;
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    setAtBottom(stick.current);
+    if (stick.current) setNewCount(0);
+  };
+  const goBottom = () => {
+    const el = listRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    stick.current = true; setAtBottom(true); setNewCount(0);
   };
   // las imágenes y GIFs cargan después y empujan hacia abajo: si estabas abajo, seguir abajo
   const onMediaLoad = () => {
@@ -346,13 +369,33 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
           {activeChannel && manageChannels && (
             <button className="icon-btn" onClick={() => setEditingChannel(activeChannel)} title="Editar canal">⚙</button>
           )}
-          <button className="icon-btn" onClick={() => setPinned(true)} title="Mensajes fijados">📌</button>
+          <button className="icon-btn" onClick={() => setPinned(true)} title="Mensajes fijados">📌{pins.length > 0 && <small> {pins.length}</small>}</button>
           <input className="chat-search" placeholder="Buscar" value={search} onChange={(e) => setSearch(e.target.value)} />
           <button className="icon-btn" onClick={() => setPanel(panel === 'members' ? null : 'members')} title="Miembros">
             👥 {online ? online.size : memberList.length}
           </button>
         </header>
 
+        {pins.length > 0 && (() => {
+          const pm = pins[Math.min(pinIdx, pins.length - 1)];
+          const preview = pm.text || (pm.file ? `📎 ${pm.file.name}` : pm.gif ? 'GIF' : pm.sticker ? 'Sticker' : '');
+          return (
+            <div className="pin-bar">
+              <span className="pin-icon">📌</span>
+              <button className="pin-main" title="Ir al mensaje fijado"
+                onClick={() => { if (document.getElementById(`msg-${pm.id}`)) jumpTo(pm.id); else setPinned(true); }}>
+                <b style={{ color: colorOf(pm.uid, pm.color) }}>{members[pm.uid]?.name || pm.name}</b>
+                <span className="pin-text">{preview}</span>
+              </button>
+              {pins.length > 1 && (
+                <button className="pin-count" title="Ver el siguiente fijado" onClick={() => setPinIdx((i) => (i + 1) % pins.length)}>
+                  {Math.min(pinIdx, pins.length - 1) + 1}/{pins.length} ▾
+                </button>
+              )}
+              <button className="icon-btn" onClick={() => setPinned(true)} title="Ver todos los fijados">☰</button>
+            </div>
+          );
+        })()}
         <div className="messages" ref={listRef} onScroll={onScroll} onLoadCapture={onMediaLoad}>
           <div className="welcome">
             <div className="welcome-icon">#</div>
@@ -390,6 +433,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
         )}
 
         {err && <div className="alert inline" onClick={() => setErr('')}>{err} (toca para cerrar)</div>}
+        <JumpToBottom show={!atBottom} count={newCount} onClick={goBottom} />
         <Composer
           ctx={ctx} channel={active} channelLabel={label}
           replyTo={replyTo} setReplyTo={setReplyTo}

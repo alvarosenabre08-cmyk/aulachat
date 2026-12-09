@@ -88,7 +88,7 @@ export function PinnedPanel({ ctx, channel, channelLabel, onClose, onJump }) {
   useEffect(() => {
     getDocs(query(collection(db, ...ctx.base, 'channels', channel, 'messages'), where('pinned', '==', true)))
       .then((s) => setList(s.docs.map((d) => ({ id: d.id, ...d.data(), date: toDate(d.data().createdAt) }))
-        .sort((a, b) => (b.date?.getTime() || 0) - (a.date?.getTime() || 0))))
+        .sort((a, b) => (b.pinnedAt?.toMillis?.() || b.date?.getTime() || 0) - (a.pinnedAt?.toMillis?.() || a.date?.getTime() || 0))))
       .catch((e) => { ctx.setErr(e.message); onClose(); });
   }, [channel]); // eslint-disable-line react-hooks/exhaustive-deps
 

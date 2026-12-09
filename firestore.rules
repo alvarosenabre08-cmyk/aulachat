@@ -100,7 +100,8 @@ service cloud.firestore {
                 && okString(request.resource.data.text, 0, 1000)
                 && request.resource.data.editedAt == request.time)
               // fijar: quien pueda gestionar mensajes
-              || (changed().hasOnly(['pinned']) && request.resource.data.pinned is bool
+              || (changed().hasOnly(['pinned', 'pinnedAt']) && request.resource.data.pinned is bool
+                && request.resource.data.pinnedAt == request.time
                 && can(roomId, key, 'manageMessages'))
             );
             allow delete: if signedIn() && hasKey(roomId, key)

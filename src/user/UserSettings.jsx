@@ -3,7 +3,12 @@ import { EmailAuthProvider, reauthenticateWithCredential, signOut, updatePasswor
 import { doc, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { Modal, Toggle } from '../ui';
-import { COLORS, resizeImage, store } from '../lib/util';
+import { COLORS, fmtSize, readAsDataURL, resizeImage, store } from '../lib/util';
+import Picker from '../room/Picker';
+
+// Los GIF subidos se guardan tal cual (si se redimensionan pierden la animación),
+// así que tienen un tamaño máximo. Los de GIPHY no tienen límite porque solo se guarda el enlace.
+const GIF_MAX = { avatar: 40 * 1024, banner: 140 * 1024 };
 import { usernameToEmail, authError } from '../auth/AuthScreen';
 import { ProfileView } from './ProfileCard';
 
@@ -38,6 +43,7 @@ function ProfileTab({ uid, profile }) {
   });
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [giphyFor, setGiphyFor] = useState(null); // 'avatar' | 'banner'
   const avatarIn = useRef(null);
   const bannerIn = useRef(null);
   const set = (k, v) => { setDraft((d) => ({ ...d, [k]: v })); setMsg(''); };
@@ -46,7 +52,13 @@ function ProfileTab({ uid, profile }) {
   async function pick(kind, f) {
     if (!f) return;
     try {
-      if (kind === 'avatar') set('avatar', await resizeImage(f, 128, { square: true }));
+      if (f.type === 'image/gif') {
+        if (f.size > GIF_MAX[kind]) {
+          setMsg(`Ese GIF ocupa ${fmtSize(f.size)} y el máximo para subirlo es ${fmtSize(GIF_MAX[kind])}. Usa el botón "GIF de GIPHY", que no tiene límite.`);
+          return;
+        }
+        set(kind, await readAsDataURL(f));
+      } else if (kind === 'avatar') set('avatar', await resizeImage(f, 128, { square: true }));
       else set('banner', await resizeImage(f, 600, { type: 'image/jpeg', quality: 0.8 }));
     } catch (e) { setMsg(e.message); }
   }
@@ -71,16 +83,29 @@ function ProfileTab({ uid, profile }) {
         <label>Foto de perfil</label>
         <div className="row-start">
           <button className="btn small" onClick={() => avatarIn.current.click()}>Cambiar foto</button>
+          <button className="btn small ghost picker-toggle" onClick={() => setGiphyFor(giphyFor === 'avatar' ? null : 'avatar')}>🎞️ GIF de GIPHY</button>
           {draft.avatar && <button className="btn small ghost" onClick={() => set('avatar', '')}>Quitar</button>}
         </div>
+        {giphyFor === 'avatar' && (
+          <div className="picker-inline">
+            <Picker tabs={['gif']} initial="gif" onGif={(g) => { set('avatar', g.url); setGiphyFor(null); }} onClose={() => setGiphyFor(null)} />
+          </div>
+        )}
         <input ref={avatarIn} type="file" accept="image/*" hidden onChange={(e) => { pick('avatar', e.target.files[0]); e.target.value = ''; }} />
 
         <label>Banner</label>
         <div className="row-start">
-          <button className="btn small" onClick={() => bannerIn.current.click()}>Subir imagen</button>
-          {draft.banner && <button className="btn small ghost" onClick={() => set('banner', '')}>Quitar imagen</button>}
+          <button className="btn small" onClick={() => bannerIn.current.click()}>Subir imagen o GIF</button>
+          <button className="btn small ghost picker-toggle" onClick={() => setGiphyFor(giphyFor === 'banner' ? null : 'banner')}>🎞️ GIF de GIPHY</button>
+          {draft.banner && <button className="btn small ghost" onClick={() => set('banner', '')}>Quitar</button>}
           <input type="color" className="color-in" value={draft.bannerColor} onChange={(e) => set('bannerColor', e.target.value)} title="Color del banner" />
         </div>
+        {giphyFor === 'banner' && (
+          <div className="picker-inline">
+            <Picker tabs={['gif']} initial="gif" onGif={(g) => { set('banner', g.url); setGiphyFor(null); }} onClose={() => setGiphyFor(null)} />
+          </div>
+        )}
+        <div className="hint">Puedes subir un GIF animado de hasta 140 KB o elegir cualquiera de GIPHY (también tus favoritos ⭐).</div>
         <input ref={bannerIn} type="file" accept="image/*" hidden onChange={(e) => { pick('banner', e.target.files[0]); e.target.value = ''; }} />
 
         <label>Color del nombre (si no tienes rol con color)</label>

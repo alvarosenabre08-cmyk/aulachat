@@ -38,3 +38,14 @@ export function RoomIcon({ room, size = 48, active }) {
   return <div className={`room-icon ${active ? 'active' : ''}`} style={style}>{initials}</div>;
 }
 
+
+/* ---------- botón "ir al final" (como Discord) ---------- */
+export function JumpToBottom({ show, count, onClick }) {
+  if (!show) return null;
+  return (
+    <div className="jump-bar" onClick={onClick}>
+      <span>{count > 0 ? `${count} mensaje${count === 1 ? '' : 's'} nuevo${count === 1 ? '' : 's'}` : 'Estás viendo mensajes antiguos'}</span>
+      <span className="jump-go">Ir al final ⬇</span>
+    </div>
+  );
+}

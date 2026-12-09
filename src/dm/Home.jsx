@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { collection, doc, getDoc, limitToLast, onSnapshot, orderBy, query, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { Avatar, Modal } from '../ui';
+import { Avatar, JumpToBottom, Modal } from '../ui';
 import { emptyPerms } from '../lib/perms';
 import { MAX_FILE } from '../lib/files';
 import { isOnline, StatusDot, useStatuses } from '../lib/status';
@@ -150,6 +150,13 @@ function DmView({ dm, uid, profile, other, otherState, statuses, quiet, sound, o
   const [flash, setFlash] = useState(null);
   const listRef = useRef(null);
   const stick = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
+  const [newCount, setNewCount] = useState(0);
+  const goBottom = () => {
+    const el = listRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    stick.current = true; setAtBottom(true); setNewCount(0);
+  };
   const insertRef = useRef(() => {});
   const lastId = useRef(null);
   const base = useMemo(() => ['dms', dm.id], [dm.id]);
@@ -176,7 +183,9 @@ function DmView({ dm, uid, profile, other, otherState, statuses, quiet, sound, o
   useEffect(() => {
     markRead(dm.id, dm.lastAt?.toMillis?.() || 0);
     const el = listRef.current;
-    if (el && (stick.current || messages.at(-1)?.uid === uid)) { el.scrollTop = el.scrollHeight; stick.current = true; }
+    const last0 = messages.at(-1);
+    if (last0 && lastId.current && last0.id !== lastId.current && last0.uid !== uid && !stick.current) setNewCount((n) => n + 1);
+    if (el && (stick.current || last0?.uid === uid)) { el.scrollTop = el.scrollHeight; stick.current = true; setAtBottom(true); setNewCount(0); }
     const last = messages.at(-1);
     if (last && lastId.current && last.id !== lastId.current && last.uid !== uid && document.hidden && sound && !quiet) {
       beep();
@@ -219,7 +228,12 @@ function DmView({ dm, uid, profile, other, otherState, statuses, quiet, sound, o
         {other?.customStatus && <span className="topic">{other.customStatus}</span>}
       </header>
       <div className="messages" ref={listRef}
-        onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          setAtBottom(stick.current);
+          if (stick.current) setNewCount(0);
+        }}
         onLoadCapture={() => { const el = listRef.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }}>
         <div className="welcome">
           <Avatar name={other?.displayName} color={other?.color} src={other?.avatar} size={80} />
@@ -245,6 +259,7 @@ function DmView({ dm, uid, profile, other, otherState, statuses, quiet, sound, o
         </div>
       )}
       {err && <div className="alert inline" onClick={() => setErr('')}>{err} (toca para cerrar)</div>}
+      <JumpToBottom show={!atBottom} count={newCount} onClick={goBottom} />
       <Composer ctx={ctx} channel="main" channelLabel={other?.displayName || 'chat'}
         replyTo={replyTo} setReplyTo={setReplyTo} pending={pending} setPending={setPending} insertRef={insertRef}
         placeholder={`Enviar mensaje a @${other?.username || other?.displayName || ''}`} />

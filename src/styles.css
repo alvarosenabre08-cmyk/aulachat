@@ -490,3 +490,20 @@ h3.md-h { font-size: 22px; } h4.md-h { font-size: 18px; } h5.md-h { font-size: 1
 .fav-wrap .fav-star.on { opacity: 0; }
 .fav-wrap:hover .fav-star.on { opacity: 1; }
 @media (hover: none) { .fav-star { opacity: .85; } }
+
+/* ir al final */
+.jump-bar { position: relative; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -6px 16px 8px; padding: 6px 12px; background: var(--accent); color: #fff; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(0, 0, 0, .35); animation: jumpIn .15s ease-out; }
+.jump-bar:hover { background: var(--accent-h); }
+.jump-go { white-space: nowrap; }
+@keyframes jumpIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.picker-inline { margin-top: 8px; }
+.picker-inline .picker { position: static; width: 100%; max-width: none; height: 340px; box-shadow: none; }
+
+/* mensaje fijado anclado arriba del canal */
+.pin-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 16px; background: var(--bg2); border-bottom: 1px solid var(--line); font-size: 14px; min-width: 0; }
+.pin-icon { flex-shrink: 0; }
+.pin-main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; background: transparent; border: 0; padding: 2px 0; text-align: left; }
+.pin-main:hover .pin-text { color: var(--text); }
+.pin-text { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pin-count { flex-shrink: 0; background: var(--bg3); border: 0; border-radius: 6px; padding: 2px 8px; font-size: 12px; color: var(--muted); }
+.pin-count:hover { color: var(--text); }

@@ -55,7 +55,7 @@ export default function Message({ m, grouped, ctx, channel, onReply, onReactPick
   }
 
   async function togglePin() {
-    try { await updateDoc(ref, { pinned: !m.pinned }); } catch (e) { ctx.setErr(e.message); }
+    try { await updateDoc(ref, { pinned: !m.pinned, pinnedAt: serverTimestamp() }); } catch (e) { ctx.setErr(e.message); }
   }
 
   const reactions = Object.entries(m.reactions || {})
