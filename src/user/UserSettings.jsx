@@ -5,10 +5,11 @@ import { auth, db } from '../firebase';
 import { Modal, Toggle } from '../ui';
 import { COLORS, fmtSize, readAsDataURL, resizeImage, store } from '../lib/util';
 import Picker from '../room/Picker';
+import { BANNER_MAX, deleteBannerParts, isParts, uploadBanner } from '../lib/banner';
 
 // Los GIF subidos se guardan tal cual (si se redimensionan pierden la animación),
 // así que tienen un tamaño máximo. Los de GIPHY no tienen límite porque solo se guarda el enlace.
-const GIF_MAX = { avatar: 40 * 1024, banner: 500 * 1024 };
+const GIF_MAX = { avatar: 40 * 1024, banner: BANNER_MAX };
 import { usernameToEmail, authError } from '../auth/AuthScreen';
 import { ProfileView } from './ProfileCard';
 
@@ -44,6 +45,8 @@ function ProfileTab({ uid, profile }) {
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [giphyFor, setGiphyFor] = useState(null); // 'avatar' | 'banner'
+  const [bannerFile, setBannerFile] = useState(null); // GIF grande pendiente de subir
+  const [progress, setProgress] = useState(null);
   const avatarIn = useRef(null);
   const bannerIn = useRef(null);
   const set = (k, v) => { setDraft((d) => ({ ...d, [k]: v })); setMsg(''); };
@@ -57,6 +60,12 @@ function ProfileTab({ uid, profile }) {
           setMsg(`Ese GIF ocupa ${fmtSize(f.size)} y el máximo para subirlo es ${fmtSize(GIF_MAX[kind])}. Usa el botón "GIF de GIPHY", que no tiene límite.`);
           return;
         }
+        if (kind === 'banner' && f.size > 400 * 1024) {
+          // GIF grande: se enseña ya en la vista previa y se sube troceado al guardar
+          setBannerFile(f);
+          set('banner', URL.createObjectURL(f));
+          return;
+        }
         set(kind, await readAsDataURL(f));
       } else if (kind === 'avatar') set('avatar', await resizeImage(f, 128, { square: true }));
       else set('banner', await resizeImage(f, 600, { type: 'image/jpeg', quality: 0.8 }));
@@ -67,9 +76,19 @@ function ProfileTab({ uid, profile }) {
     if (draft.displayName.trim().length < 2) { setMsg('El nombre visible debe tener al menos 2 letras.'); return; }
     setBusy(true);
     try {
-      await updateDoc(doc(db, 'users', uid), { ...draft, displayName: draft.displayName.trim() });
+      let banner = draft.banner;
+      if (bannerFile && banner.startsWith('blob:')) {
+        setMsg('Subiendo el banner…');
+        banner = await uploadBanner(uid, bannerFile, profile.banner, setProgress);
+      } else if (banner !== profile.banner && isParts(profile.banner)) {
+        await deleteBannerParts(uid, profile.banner); // ya no se usa el banner troceado anterior
+      }
+      await updateDoc(doc(db, 'users', uid), { ...draft, banner, displayName: draft.displayName.trim() });
+      setBannerFile(null);
+      setDraft((d) => ({ ...d, banner }));
       setMsg('✅ Perfil guardado');
     } catch (e) { setMsg(e.message); }
+    setProgress(null);
     setBusy(false);
   }
 
@@ -105,7 +124,7 @@ function ProfileTab({ uid, profile }) {
             <Picker tabs={['gif']} initial="gif" onGif={(g) => { set('banner', g.url); setGiphyFor(null); }} onClose={() => setGiphyFor(null)} />
           </div>
         )}
-        <div className="hint">Puedes subir un GIF animado de hasta 500 KB o elegir cualquiera de GIPHY (también tus favoritos ⭐).</div>
+        <div className="hint">Puedes subir un GIF animado de hasta 2,5 MB o elegir cualquiera de GIPHY (también tus favoritos ⭐).</div>
         <input ref={bannerIn} type="file" accept="image/*" hidden onChange={(e) => { pick('banner', e.target.files[0]); e.target.value = ''; }} />
 
         <label>Color del nombre (si no tienes rol con color)</label>
@@ -122,7 +141,9 @@ function ProfileTab({ uid, profile }) {
         <div className="hint">{190 - draft.bio.length} caracteres restantes</div>
         {msg && <p className="hint">{msg}</p>}
         <div className="row-end">
-          <button className="btn" disabled={busy || !dirty} onClick={save}>{busy ? 'Guardando…' : 'Guardar cambios'}</button>
+          <button className="btn" disabled={busy || !dirty} onClick={save}>
+            {progress !== null ? `Subiendo ${Math.round(progress * 100)}%` : busy ? 'Guardando…' : 'Guardar cambios'}
+          </button>
         </div>
       </div>
       <div>

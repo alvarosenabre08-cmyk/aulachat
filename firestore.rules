@@ -254,6 +254,16 @@ service cloud.firestore {
       match /private/{docId} {
         allow read, write: if signedIn() && request.auth.uid == uid;
       }
+
+      // Banners grandes (GIF de hasta 2,5 MB) troceados en partes de 600 KB.
+      match /bannerParts/{part} {
+        allow read: if signedIn();
+        allow create, update: if signedIn() && request.auth.uid == uid
+          && part in ['0', '1', '2', '3', '4', '5']
+          && request.resource.data.keys().hasOnly(['data'])
+          && okString(request.resource.data.data, 1, 850000);
+        allow delete: if signedIn() && request.auth.uid == uid;
+      }
     }
 
     // Nombres de usuario únicos: usernames/{nombre} -> uid

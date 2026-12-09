@@ -5,10 +5,12 @@ import { Avatar, Modal } from '../ui';
 import { aggregate, can } from '../lib/perms';
 import { STATUS, StatusDot } from '../lib/status';
 import { Markdown } from '../lib/markdown';
+import { useBannerSrc } from '../lib/banner';
 
 export function Banner({ profile, height = 96 }) {
-  return profile?.banner
-    ? <div className="pbanner" style={{ height, backgroundImage: `url(${profile.banner})` }} />
+  const src = useBannerSrc(profile?.banner || '');
+  return src
+    ? <div className="pbanner" style={{ height, backgroundImage: `url(${src})`, backgroundColor: profile?.bannerColor }} />
     : <div className="pbanner" style={{ height, background: profile?.bannerColor || profile?.color || '#4f7cff' }} />;
 }
 
