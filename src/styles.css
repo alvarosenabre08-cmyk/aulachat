@@ -471,3 +471,22 @@ h3.md-h { font-size: 22px; } h4.md-h { font-size: 18px; } h5.md-h { font-size: 1
   .rail-btn, .rail-btn .room-icon { width: 42px !important; height: 42px !important; }
   .chat-search { display: none; }
 }
+
+/* favoritos */
+.fav-item { position: relative; break-inside: avoid; margin-bottom: 6px; }
+.sticker-grid .fav-item { margin-bottom: 0; aspect-ratio: 1; }
+.fav-pick { display: block; width: 100%; height: 100%; border: 0; padding: 0; background: var(--bg3); border-radius: 6px; overflow: hidden; }
+.sticker-grid .fav-pick { background: transparent; padding: 4px; }
+.sticker-grid .fav-pick:hover { background: var(--bg4); }
+.fav-pick img { display: block; width: 100%; }
+.sticker-grid .fav-pick img { height: 100%; object-fit: contain; }
+.gif-grid .fav-pick:hover { outline: 2px solid var(--accent); }
+.fav-star { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, .65); color: #fff; font-size: 16px; line-height: 1; display: grid; place-items: center; opacity: 0; transition: opacity .1s, transform .1s; }
+.fav-star:hover { transform: scale(1.15); }
+.fav-star.on { color: #ffd43b; }
+.fav-item:hover .fav-star, .fav-wrap:hover .fav-star, .fav-star.on { opacity: 1; }
+.fav-wrap { position: relative; display: inline-block; max-width: 100%; }
+.fav-wrap .fav-star { top: 10px; right: 6px; }
+.fav-wrap .fav-star.on { opacity: 0; }
+.fav-wrap:hover .fav-star.on { opacity: 1; }
+@media (hover: none) { .fav-star { opacity: .85; } }

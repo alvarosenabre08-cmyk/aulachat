@@ -53,6 +53,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
   const [unseen, setUnseen] = useState(0);
 
   const listRef = useRef(null);
+  const stick = useRef(true); // ¿estás abajo del todo? (para seguir los mensajes nuevos)
   const insertRef = useRef(() => {});
   const lastMsgId = useRef(null);
 
@@ -159,14 +160,28 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
   }, []);
   useEffect(() => { document.title = `${unseen ? `(${unseen}) ` : ''}${room.name} · AulaChat`; }, [unseen, room.name]);
 
-  // bajar al último mensaje si ya estabas abajo
+  // al cambiar de canal, empezar abajo del todo (en el último mensaje)
+  useEffect(() => { stick.current = true; }, [active]);
+
+  // bajar al último mensaje si ya estabas abajo o lo has enviado tú
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < 250 || messages.at(-1)?.uid === user.uid) {
+    if (stick.current || messages.at(-1)?.uid === user.uid) {
       el.scrollTop = el.scrollHeight;
+      stick.current = true;
     }
   }, [messages, user.uid]);
+
+  const onScroll = (e) => {
+    const el = e.currentTarget;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+  // las imágenes y GIFs cargan después y empujan hacia abajo: si estabas abajo, seguir abajo
+  const onMediaLoad = () => {
+    const el = listRef.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  };
 
   /* ----- contexto compartido con los componentes ----- */
   const rolesOf = useCallback((uid) => {
@@ -338,7 +353,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
           </button>
         </header>
 
-        <div className="messages" ref={listRef}>
+        <div className="messages" ref={listRef} onScroll={onScroll} onLoadCapture={onMediaLoad}>
           <div className="welcome">
             <div className="welcome-icon">#</div>
             <h2>Bienvenido a #{label}</h2>

@@ -147,6 +147,7 @@ export default function Composer({ ctx, channel, channelLabel, replyTo, setReply
         <Picker
           initial={picker}
           stickers={ctx.stickers}
+          roomId={ctx.roomId}
           onEmoji={addEmoji}
           onGif={sendGif}
           onSticker={sendSticker}

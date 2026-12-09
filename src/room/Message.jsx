@@ -7,6 +7,19 @@ import { isImageUrl, Markdown, mentionsMe, youtubeId } from '../lib/markdown';
 import { can } from '../lib/perms';
 import { QUICK_REACTIONS } from '../lib/emojis';
 import { fullDate, hhmm } from '../lib/util';
+import { isFav, toggleFav, useFavorites } from '../lib/favorites';
+
+function FavWrap({ type, item, children }) {
+  const favs = useFavorites();
+  const on = isFav(favs, type, item);
+  return (
+    <span className="fav-wrap">
+      {children}
+      <button className={`fav-star ${on ? 'on' : ''}`} title={on ? 'Quitar de favoritos' : 'Añadir a favoritos'}
+        onClick={(e) => { e.stopPropagation(); toggleFav(type, item); }}>{on ? '★' : '☆'}</button>
+    </span>
+  );
+}
 
 export default function Message({ m, grouped, ctx, channel, onReply, onReactPicker, onOpenProfile, highlighted }) {
   const [editing, setEditing] = useState(false);
@@ -107,13 +120,19 @@ export default function Message({ m, grouped, ctx, channel, onReply, onReactPick
           )}
           {m.file && <Attachment base={ctx.base} file={m.file} />}
           {m.gif && (
-            <img className="gif" src={m.gif.url} alt={m.gif.title || 'GIF'} loading="lazy"
-              style={{ aspectRatio: m.gif.w && m.gif.h ? `${m.gif.w}/${m.gif.h}` : undefined }}
-              onClick={() => setViewer(m.gif.url)} />
+            <FavWrap type="gifs" item={{ url: m.gif.url, w: m.gif.w, h: m.gif.h, title: m.gif.title || 'GIF', preview: m.gif.url }}>
+              <img className="gif" src={m.gif.url} alt={m.gif.title || 'GIF'} loading="lazy"
+                style={{ aspectRatio: m.gif.w && m.gif.h ? `${m.gif.w}/${m.gif.h}` : undefined }}
+                onClick={() => setViewer(m.gif.url)} />
+            </FavWrap>
           )}
-          {m.sticker && (stickerSrc
-            ? <img className="sticker" src={stickerSrc} alt={m.sticker.name || 'sticker'} title={m.sticker.name} />
-            : <div className="muted">[sticker borrado]</div>)}
+          {m.sticker && (stickerSrc ? (
+            <FavWrap type="stickers" item={m.sticker.kind === 'room'
+              ? { kind: 'room', roomId: ctx.roomId, id: m.sticker.id, name: m.sticker.name || '' }
+              : { kind: 'giphy', url: m.sticker.url, w: m.sticker.w, h: m.sticker.h, name: m.sticker.name || '', preview: m.sticker.url }}>
+              <img className="sticker" src={stickerSrc} alt={m.sticker.name || 'sticker'} title={m.sticker.name} />
+            </FavWrap>
+          ) : <div className="muted">[sticker borrado]</div>)}
 
           {reactions.length > 0 && (
             <div className="reactions">

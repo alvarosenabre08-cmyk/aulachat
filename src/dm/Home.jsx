@@ -149,6 +149,7 @@ function DmView({ dm, uid, profile, other, otherState, statuses, quiet, sound, o
   const [err, setErr] = useState('');
   const [flash, setFlash] = useState(null);
   const listRef = useRef(null);
+  const stick = useRef(true);
   const insertRef = useRef(() => {});
   const lastId = useRef(null);
   const base = useMemo(() => ['dms', dm.id], [dm.id]);
@@ -175,7 +176,7 @@ function DmView({ dm, uid, profile, other, otherState, statuses, quiet, sound, o
   useEffect(() => {
     markRead(dm.id, dm.lastAt?.toMillis?.() || 0);
     const el = listRef.current;
-    if (el && (el.scrollHeight - el.scrollTop - el.clientHeight < 250 || messages.at(-1)?.uid === uid)) el.scrollTop = el.scrollHeight;
+    if (el && (stick.current || messages.at(-1)?.uid === uid)) { el.scrollTop = el.scrollHeight; stick.current = true; }
     const last = messages.at(-1);
     if (last && lastId.current && last.id !== lastId.current && last.uid !== uid && document.hidden && sound && !quiet) {
       beep();
@@ -217,7 +218,9 @@ function DmView({ dm, uid, profile, other, otherState, statuses, quiet, sound, o
         {other?.username && <span className="muted">@{other.username}</span>}
         {other?.customStatus && <span className="topic">{other.customStatus}</span>}
       </header>
-      <div className="messages" ref={listRef}>
+      <div className="messages" ref={listRef}
+        onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
+        onLoadCapture={() => { const el = listRef.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }}>
         <div className="welcome">
           <Avatar name={other?.displayName} color={other?.color} src={other?.avatar} size={80} />
           <h2>{other?.displayName}</h2>
