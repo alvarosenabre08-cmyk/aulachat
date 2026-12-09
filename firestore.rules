@@ -1,0 +1,86 @@
+rules_version = '2';
+
+// Reglas de seguridad de AulaChat.
+// Copia TODO este archivo en Firebase → Firestore Database → Reglas → Publicar.
+//
+// Cómo funciona la contraseña:
+//  - La lista de salas (nombre, descripción, si tiene candado) es pública.
+//  - Los canales, mensajes y miembros están guardados dentro de
+//    rooms/{sala}/keys/{codigo}, donde {codigo} es el hash de la contraseña.
+//  - Nadie puede listar los códigos, así que sin la contraseña no hay forma
+//    de llegar a los mensajes.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function roomPath(roomId) { return /databases/$(database)/documents/rooms/$(roomId); }
+    function keyPath(roomId, key) { return /databases/$(database)/documents/rooms/$(roomId)/keys/$(key); }
+    function hasKey(roomId, key) { return exists(keyPath(roomId, key)); }
+    function isRoomOwner(roomId) { return get(roomPath(roomId)).data.ownerUid == request.auth.uid; }
+    function okString(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
+
+    match /rooms/{roomId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['name', 'description', 'locked', 'ownerUid', 'ownerName', 'createdAt'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && okString(request.resource.data.name, 1, 40)
+        && okString(request.resource.data.description, 0, 120)
+        && okString(request.resource.data.ownerName, 1, 24)
+        && request.resource.data.locked is bool
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+
+      match /keys/{key} {
+        // "get" sirve para comprobar si una contraseña es correcta.
+        allow get: if signedIn();
+        // Nunca se pueden listar los códigos.
+        allow list: if false;
+        // Solo el creador, en el momento de crear la sala.
+        allow create: if signedIn()
+          && !exists(roomPath(roomId))
+          && getAfter(roomPath(roomId)).data.ownerUid == request.auth.uid;
+        allow update, delete: if false;
+
+        match /channels/{channelId} {
+          allow read: if signedIn() && hasKey(roomId, key);
+          allow create: if signedIn()
+            && existsAfter(keyPath(roomId, key))
+            && request.resource.data.keys().hasOnly(['name', 'createdBy', 'createdAt'])
+            && okString(request.resource.data.name, 1, 24)
+            && request.resource.data.createdBy == request.auth.uid
+            && request.resource.data.createdAt == request.time;
+          allow update: if false;
+          allow delete: if signedIn() && hasKey(roomId, key) && isRoomOwner(roomId) && channelId != 'general';
+
+          match /messages/{msgId} {
+            allow read: if signedIn() && hasKey(roomId, key);
+            allow create: if signedIn() && hasKey(roomId, key)
+              && request.resource.data.keys().hasOnly(['uid', 'name', 'color', 'text', 'createdAt'])
+              && request.resource.data.uid == request.auth.uid
+              && okString(request.resource.data.name, 1, 24)
+              && okString(request.resource.data.color, 4, 9)
+              && okString(request.resource.data.text, 1, 1000)
+              && request.resource.data.createdAt == request.time;
+            allow update: if false;
+            allow delete: if signedIn() && hasKey(roomId, key)
+              && (resource.data.uid == request.auth.uid || isRoomOwner(roomId));
+          }
+        }
+
+        match /members/{uid} {
+          allow read: if signedIn() && hasKey(roomId, key);
+          allow create, update: if signedIn() && hasKey(roomId, key)
+            && uid == request.auth.uid
+            && request.resource.data.keys().hasOnly(['name', 'color', 'lastSeen'])
+            && okString(request.resource.data.name, 1, 24)
+            && okString(request.resource.data.color, 4, 9)
+            && request.resource.data.lastSeen == request.time;
+          allow delete: if false;
+        }
+      }
+    }
+  }
+}
