@@ -1,8 +1,12 @@
 # 💬 AulaChat
 
-Chat tipo Discord en la web: un lobby con salas, y cada sala puede tener contraseña
-para que solo entre una clase. Dentro de cada sala hay canales (#general, #deberes…),
-lista de conectados y enlace de invitación.
+Chat tipo Discord en la web, con cuentas (usuario y contraseña), perfiles con banner y
+"sobre mí", estados, mensajes directos y barra de salas a la izquierda: un lobby con salas, y cada sala puede tener contraseña
+para que solo entre una clase. Dentro de cada sala: canales, roles con colores y permisos,
+GIFs y stickers (GIPHY + stickers propios de la sala), emojis, reacciones, responder,
+editar, fijar mensajes, menciones (@nombre, @everyone), formato de texto (**negrita**,
+`código`, ```bloques```, ||spoiler||), fotos de perfil, archivos de hasta 5 MB,
+"está escribiendo…", conectados en tiempo real y canales no leídos.
 
 Hecho con **React + Vite + Firebase (Firestore)**, listo para subir a **Vercel**.
 No hace falta instalar nada en tu ordenador: todo se hace desde la web.
@@ -14,11 +18,16 @@ No hace falta instalar nada en tu ordenador: todo se hace desde la web.
 1. Entra en <https://console.firebase.google.com> y crea un proyecto (o usa uno que ya tengas).
 2. **Añadir app → Web (`</>`)**. Ponle un nombre y copia el bloque `firebaseConfig`.
 3. Pega esos valores en **`src/firebaseConfig.js`**.
-4. **Authentication → Comenzar → Método de acceso → Anónimo → Habilitar.**
-   (Cada persona entra sin cuenta; solo elige su nombre y color.)
+4. **Authentication → Método de acceso → Correo electrónico/contraseña → Habilitar.**
+   (Las cuentas son con nombre de usuario y contraseña; el email es interno.)
 5. **Firestore Database → Crear base de datos** (modo producción, ubicación `eur3` o la que quieras).
 6. En Firestore, pestaña **Reglas**: borra lo que haya, pega **todo** el contenido de
    `firestore.rules` y pulsa **Publicar**. ⚠️ Sin esto la contraseña no protege nada.
+7. **Realtime Database → Crear base de datos** (Europa, modo bloqueado). En **Reglas** pega
+   `database.rules.json` y publica. Copia la URL de arriba (https://…firebasedatabase.app)
+   en `databaseURL` de `src/firebaseConfig.js`.
+8. GIFs: crea una clave gratis en <https://developers.giphy.com/dashboard> (tipo **API**) y
+   pégala en `GIPHY_KEY` de `src/firebaseConfig.js`. Tiene un límite de 100 búsquedas por hora.
 
 > La `apiKey` de Firebase puede ir en el código sin problema: no es secreta.
 > Lo que protege los datos son las reglas del paso 6.

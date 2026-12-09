@@ -1,24 +1,30 @@
 rules_version = '2';
 
-// Reglas de seguridad de AulaChat.
+// Reglas de seguridad de AulaChat (Firestore).
 // Copia TODO este archivo en Firebase → Firestore Database → Reglas → Publicar.
 //
-// Cómo funciona la contraseña:
-//  - La lista de salas (nombre, descripción, si tiene candado) es pública.
-//  - Los canales, mensajes y miembros están guardados dentro de
-//    rooms/{sala}/keys/{codigo}, donde {codigo} es el hash de la contraseña.
-//  - Nadie puede listar los códigos, así que sin la contraseña no hay forma
-//    de llegar a los mensajes.
+// La contraseña: los canales, mensajes, roles, etc. están dentro de
+// rooms/{sala}/keys/{codigo}, donde {codigo} es el hash de la contraseña.
+// Nadie puede listar los códigos, así que sin la contraseña no se llega a nada.
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() { return request.auth != null; }
-    function roomPath(roomId) { return /databases/$(database)/documents/rooms/$(roomId); }
-    function keyPath(roomId, key) { return /databases/$(database)/documents/rooms/$(roomId)/keys/$(key); }
-    function hasKey(roomId, key) { return exists(keyPath(roomId, key)); }
-    function isRoomOwner(roomId) { return get(roomPath(roomId)).data.ownerUid == request.auth.uid; }
+    function roomPath(r) { return /databases/$(database)/documents/rooms/$(r); }
+    function keyPath(r, k) { return /databases/$(database)/documents/rooms/$(r)/keys/$(k); }
+    // tener la contraseña de la sala Y no estar baneado
+    function hasKey(r, k) {
+      return exists(keyPath(r, k))
+        && !exists(/databases/$(database)/documents/rooms/$(r)/keys/$(k)/bans/$(request.auth.uid));
+    }
+    function isRoomOwner(r) { return get(roomPath(r)).data.ownerUid == request.auth.uid; }
+    function permsOf(r, k) { return get(/databases/$(database)/documents/rooms/$(r)/keys/$(k)/assign/$(request.auth.uid)).data.perms; }
+    function isAdmin(r, k) { return isRoomOwner(r) || permsOf(r, k).get('admin', false) == true; }
+    function can(r, k, p) { return isAdmin(r, k) || permsOf(r, k).get(p, false) == true; }
     function okString(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function giphyUrl(u) { return u is string && u.matches('https://(media[0-9]*|i)[.]giphy[.]com/.*'); }
 
     match /rooms/{roomId} {
       allow read: if signedIn();
@@ -30,56 +36,233 @@ service cloud.firestore {
         && okString(request.resource.data.ownerName, 1, 24)
         && request.resource.data.locked is bool
         && request.resource.data.createdAt == request.time;
-      allow update: if false;
+      // Solo el creador cambia el nombre, la descripción y el icono.
+      allow update: if signedIn() && resource.data.ownerUid == request.auth.uid
+        && changed().hasOnly(['name', 'description', 'icon'])
+        && okString(request.resource.data.name, 1, 40)
+        && okString(request.resource.data.description, 0, 120)
+        && okString(request.resource.data.get('icon', ''), 0, 60000);
       allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
 
       match /keys/{key} {
-        // "get" sirve para comprobar si una contraseña es correcta.
-        allow get: if signedIn();
-        // Nunca se pueden listar los códigos.
-        allow list: if false;
-        // Solo el creador, en el momento de crear la sala.
+        allow get: if signedIn();          // sirve para comprobar la contraseña
+        allow list: if false;              // nunca se pueden listar
         allow create: if signedIn()
           && !exists(roomPath(roomId))
           && getAfter(roomPath(roomId)).data.ownerUid == request.auth.uid;
         allow update, delete: if false;
 
+        /* ---------- canales ---------- */
         match /channels/{channelId} {
           allow read: if signedIn() && hasKey(roomId, key);
           allow create: if signedIn()
             && existsAfter(keyPath(roomId, key))
-            && request.resource.data.keys().hasOnly(['name', 'createdBy', 'createdAt'])
+            && request.resource.data.keys().hasOnly(['name', 'topic', 'createdBy', 'createdAt'])
             && okString(request.resource.data.name, 1, 24)
+            && okString(request.resource.data.get('topic', ''), 0, 120)
             && request.resource.data.createdBy == request.auth.uid
-            && request.resource.data.createdAt == request.time;
-          allow update: if false;
-          allow delete: if signedIn() && hasKey(roomId, key) && isRoomOwner(roomId) && channelId != 'general';
+            && request.resource.data.createdAt == request.time
+            && (getAfter(roomPath(roomId)).data.ownerUid == request.auth.uid || can(roomId, key, 'manageChannels'));
+          allow update: if signedIn() && hasKey(roomId, key)
+            && changed().hasOnly(['name', 'topic'])
+            && okString(request.resource.data.name, 1, 24)
+            && okString(request.resource.data.get('topic', ''), 0, 120)
+            && can(roomId, key, 'manageChannels');
+          allow delete: if signedIn() && hasKey(roomId, key) && channelId != 'general'
+            && can(roomId, key, 'manageChannels');
 
+          /* ---------- mensajes ---------- */
           match /messages/{msgId} {
             allow read: if signedIn() && hasKey(roomId, key);
             allow create: if signedIn() && hasKey(roomId, key)
-              && request.resource.data.keys().hasOnly(['uid', 'name', 'color', 'text', 'createdAt'])
+              && request.resource.data.keys().hasOnly(['uid', 'name', 'color', 'text', 'file', 'gif', 'sticker', 'reply', 'createdAt'])
               && request.resource.data.uid == request.auth.uid
               && okString(request.resource.data.name, 1, 24)
               && okString(request.resource.data.color, 4, 9)
-              && okString(request.resource.data.text, 1, 1000)
+              && okString(request.resource.data.text, 0, 1000)
+              && (request.resource.data.text.size() > 0
+                  || request.resource.data.get('file', null) is map
+                  || request.resource.data.get('gif', null) is map
+                  || request.resource.data.get('sticker', null) is map)
+              && (!('gif' in request.resource.data) || giphyUrl(request.resource.data.gif.url))
+              && (!('sticker' in request.resource.data)
+                  || request.resource.data.sticker.kind == 'room'
+                  || giphyUrl(request.resource.data.sticker.url))
+              && (!('reply' in request.resource.data) || request.resource.data.reply is map)
               && request.resource.data.createdAt == request.time;
-            allow update: if false;
+            allow update: if signedIn() && hasKey(roomId, key) && (
+              // reacciones: cualquiera de la sala
+              (changed().hasOnly(['reactions']) && request.resource.data.reactions is map
+                && request.resource.data.reactions.size() <= 20)
+              // editar: solo el autor
+              || (resource.data.uid == request.auth.uid
+                && changed().hasOnly(['text', 'editedAt'])
+                && okString(request.resource.data.text, 0, 1000)
+                && request.resource.data.editedAt == request.time)
+              // fijar: quien pueda gestionar mensajes
+              || (changed().hasOnly(['pinned']) && request.resource.data.pinned is bool
+                && can(roomId, key, 'manageMessages'))
+            );
             allow delete: if signedIn() && hasKey(roomId, key)
-              && (resource.data.uid == request.auth.uid || isRoomOwner(roomId));
+              && (resource.data.uid == request.auth.uid
+                  || can(roomId, key, 'manageMessages')
+                  || can(roomId, key, 'manageChannels'));
           }
         }
 
+        /* ---------- archivos (troceados en partes de 600 KB, máx. 5 MB) ---------- */
+        match /files/{fileId} {
+          allow get: if signedIn() && hasKey(roomId, key);
+          allow list: if false;
+          allow create: if signedIn() && hasKey(roomId, key)
+            && request.resource.data.keys().hasOnly(['uid', 'name', 'type', 'size', 'chunks', 'createdAt'])
+            && request.resource.data.uid == request.auth.uid
+            && okString(request.resource.data.name, 1, 120)
+            && okString(request.resource.data.type, 0, 120)
+            && request.resource.data.size is int && request.resource.data.size <= 5242880
+            && request.resource.data.chunks is int && request.resource.data.chunks >= 1 && request.resource.data.chunks <= 10
+            && request.resource.data.createdAt == request.time;
+          allow update: if false;
+          allow delete: if signedIn() && hasKey(roomId, key)
+            && (resource.data.uid == request.auth.uid
+                || can(roomId, key, 'manageMessages') || can(roomId, key, 'manageChannels'));
+
+          match /chunks/{part} {
+            allow get: if signedIn() && hasKey(roomId, key);
+            allow list: if false;
+            allow create: if signedIn() && hasKey(roomId, key)
+              && get(/databases/$(database)/documents/rooms/$(roomId)/keys/$(key)/files/$(fileId)).data.uid == request.auth.uid
+              && request.resource.data.keys().hasOnly(['data'])
+              && okString(request.resource.data.data, 1, 850000);
+            allow update: if false;
+            allow delete: if signedIn() && hasKey(roomId, key)
+              && (get(/databases/$(database)/documents/rooms/$(roomId)/keys/$(key)/files/$(fileId)).data.uid == request.auth.uid
+                  || can(roomId, key, 'manageMessages') || can(roomId, key, 'manageChannels'));
+          }
+        }
+
+        /* ---------- miembros (nombre, color y foto de cada uno) ---------- */
         match /members/{uid} {
           allow read: if signedIn() && hasKey(roomId, key);
           allow create, update: if signedIn() && hasKey(roomId, key)
             && uid == request.auth.uid
-            && request.resource.data.keys().hasOnly(['name', 'color', 'lastSeen'])
+            && request.resource.data.keys().hasOnly(['name', 'color', 'avatar', 'custom', 'lastSeen'])
             && okString(request.resource.data.name, 1, 24)
             && okString(request.resource.data.color, 4, 9)
-            && request.resource.data.lastSeen == request.time;
-          allow delete: if false;
+            && okString(request.resource.data.get('avatar', ''), 0, 60000)
+            && okString(request.resource.data.get('custom', ''), 0, 80)
+            && request.resource.data.lastSeen is timestamp;
+          // salir de la sala uno mismo, o expulsar a otro
+          allow delete: if signedIn() && (uid == request.auth.uid
+            || (hasKey(roomId, key) && can(roomId, key, 'kickBan') && uid != get(roomPath(roomId)).data.ownerUid));
         }
+
+        /* ---------- baneos ---------- */
+        match /bans/{uid} {
+          allow read: if signedIn() && hasKey(roomId, key) && can(roomId, key, 'kickBan');
+          allow create: if signedIn() && hasKey(roomId, key) && can(roomId, key, 'kickBan')
+            && uid != request.auth.uid && uid != get(roomPath(roomId)).data.ownerUid
+            && request.resource.data.keys().hasOnly(['name', 'by', 'at'])
+            && request.resource.data.by == request.auth.uid
+            && okString(request.resource.data.name, 1, 32)
+            && request.resource.data.at == request.time;
+          allow update: if false;
+          allow delete: if signedIn() && hasKey(roomId, key) && can(roomId, key, 'kickBan');
+        }
+
+        /* ---------- roles ---------- */
+        match /roles/{roleId} {
+          allow read: if signedIn() && hasKey(roomId, key);
+          allow create, update: if signedIn() && hasKey(roomId, key) && isAdmin(roomId, key)
+            && request.resource.data.keys().hasOnly(['name', 'color', 'perms', 'position', 'createdAt'])
+            && okString(request.resource.data.name, 1, 24)
+            && okString(request.resource.data.color, 0, 9)
+            && request.resource.data.perms is map
+            && request.resource.data.position is int;
+          allow delete: if signedIn() && hasKey(roomId, key) && isAdmin(roomId, key);
+        }
+
+        // Qué roles tiene cada persona (y sus permisos ya sumados).
+        match /assign/{uid} {
+          allow read: if signedIn() && hasKey(roomId, key);
+          allow create, update: if signedIn() && hasKey(roomId, key) && isAdmin(roomId, key)
+            && request.resource.data.keys().hasOnly(['roles', 'perms'])
+            && request.resource.data.roles is list && request.resource.data.roles.size() <= 25
+            && request.resource.data.perms is map;
+          allow delete: if signedIn() && hasKey(roomId, key) && (isAdmin(roomId, key) || can(roomId, key, 'kickBan'));
+        }
+
+        /* ---------- stickers de la sala ---------- */
+        match /stickers/{stickerId} {
+          allow read: if signedIn() && hasKey(roomId, key);
+          allow create: if signedIn() && hasKey(roomId, key) && can(roomId, key, 'manageStickers')
+            && request.resource.data.keys().hasOnly(['name', 'data', 'uid', 'createdAt'])
+            && request.resource.data.uid == request.auth.uid
+            && okString(request.resource.data.name, 1, 30)
+            && okString(request.resource.data.data, 1, 400000)
+            && request.resource.data.createdAt == request.time;
+          allow update: if false;
+          allow delete: if signedIn() && hasKey(roomId, key) && can(roomId, key, 'manageStickers');
+        }
+      }
+    }
+  
+    /* ---------- cuentas ---------- */
+    // Perfiles públicos (los ve cualquiera con cuenta).
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['username', 'displayName', 'color', 'avatar', 'banner', 'bannerColor',
+             'bio', 'pronouns', 'status', 'customStatus', 'createdAt'])
+        && okString(request.resource.data.displayName, 1, 32)
+        && okString(request.resource.data.color, 4, 9)
+        && okString(request.resource.data.avatar, 0, 60000)
+        && okString(request.resource.data.banner, 0, 200000)
+        && okString(request.resource.data.bannerColor, 0, 9)
+        && okString(request.resource.data.bio, 0, 190)
+        && okString(request.resource.data.pronouns, 0, 40)
+        && request.resource.data.status in ['online', 'idle', 'dnd', 'invisible']
+        && okString(request.resource.data.customStatus, 0, 80)
+        && ((resource == null
+              && (request.resource.data.username == ''
+                  || getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.username)).data.uid == uid))
+            || (resource != null
+              && request.resource.data.username == resource.data.username
+              && request.resource.data.createdAt == resource.data.createdAt));
+      allow delete: if false;
+
+      // Datos privados (salas a las que te has unido): solo tú.
+      match /private/{docId} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+    }
+
+    // Nombres de usuario únicos: usernames/{nombre} -> uid
+    match /usernames/{name} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid'])
+        && name.matches('^[a-z0-9_.]{3,20}$');
+      allow update, delete: if false;
+    }
+
+    /* ---------- mensajes directos ---------- */
+    match /dms/{dmId} {
+      allow get: if signedIn() && (resource == null || request.auth.uid in resource.data.members);
+      allow list: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['members', 'lastAt', 'lastUid'])
+        && request.resource.data.members is list && request.resource.data.members.size() == 2
+        && request.auth.uid in request.resource.data.members
+        && dmId == request.resource.data.members[0] + '_' + request.resource.data.members[1];
+      allow update: if signedIn() && request.auth.uid in resource.data.members
+        && changed().hasOnly(['lastAt', 'lastUid']);
+      allow delete: if false;
+
+      // mensajes y archivos del chat: solo las dos personas
+      match /{document=**} {
+        allow read, write: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/dms/$(dmId)).data.members;
       }
     }
   }

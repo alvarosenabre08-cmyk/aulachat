@@ -1,0 +1,160 @@
+import { useRef, useState } from 'react';
+import { EmailAuthProvider, reauthenticateWithCredential, signOut, updatePassword } from 'firebase/auth';
+import { doc, updateDoc } from 'firebase/firestore';
+import { auth, db } from '../firebase';
+import { Modal, Toggle } from '../ui';
+import { COLORS, resizeImage, store } from '../lib/util';
+import { usernameToEmail, authError } from '../auth/AuthScreen';
+import { ProfileView } from './ProfileCard';
+
+export default function UserSettings({ uid, profile, onClose, setSound }) {
+  const [tab, setTab] = useState('profile');
+  return (
+    <Modal wide onClose={onClose}>
+      <div className="settings">
+        <nav className="settings-nav">
+          <div className="section-label"><span>AJUSTES DE USUARIO</span></div>
+          <button className={tab === 'profile' ? 'active' : ''} onClick={() => setTab('profile')}>Perfil</button>
+          <button className={tab === 'account' ? 'active' : ''} onClick={() => setTab('account')}>Mi cuenta</button>
+          <button className={tab === 'notif' ? 'active' : ''} onClick={() => setTab('notif')}>Notificaciones</button>
+          <button className="danger-link" onClick={() => { if (confirm('¿Cerrar sesión?')) signOut(auth).then(() => location.reload()); }}>Cerrar sesión</button>
+          <button onClick={onClose}>✕ Cerrar</button>
+        </nav>
+        <div className="settings-body">
+          {tab === 'profile' && <ProfileTab uid={uid} profile={profile} />}
+          {tab === 'account' && <AccountTab profile={profile} />}
+          {tab === 'notif' && <NotifTab setSound={setSound} />}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function ProfileTab({ uid, profile }) {
+  const [draft, setDraft] = useState({
+    displayName: profile.displayName || '', pronouns: profile.pronouns || '', bio: profile.bio || '',
+    color: profile.color || COLORS[0], bannerColor: profile.bannerColor || '#4f7cff',
+    avatar: profile.avatar || '', banner: profile.banner || '',
+  });
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const avatarIn = useRef(null);
+  const bannerIn = useRef(null);
+  const set = (k, v) => { setDraft((d) => ({ ...d, [k]: v })); setMsg(''); };
+  const dirty = Object.keys(draft).some((k) => draft[k] !== (profile[k] || (k === 'bannerColor' ? '#4f7cff' : '')));
+
+  async function pick(kind, f) {
+    if (!f) return;
+    try {
+      if (kind === 'avatar') set('avatar', await resizeImage(f, 128, { square: true }));
+      else set('banner', await resizeImage(f, 600, { type: 'image/jpeg', quality: 0.8 }));
+    } catch (e) { setMsg(e.message); }
+  }
+
+  async function save() {
+    if (draft.displayName.trim().length < 2) { setMsg('El nombre visible debe tener al menos 2 letras.'); return; }
+    setBusy(true);
+    try {
+      await updateDoc(doc(db, 'users', uid), { ...draft, displayName: draft.displayName.trim() });
+      setMsg('✅ Perfil guardado');
+    } catch (e) { setMsg(e.message); }
+    setBusy(false);
+  }
+
+  return (
+    <div className="profile-editor">
+      <div>
+        <h2>Perfil</h2>
+        <label>Nombre visible<input maxLength={32} value={draft.displayName} onChange={(e) => set('displayName', e.target.value)} /></label>
+        <label>Pronombres<input maxLength={40} value={draft.pronouns} onChange={(e) => set('pronouns', e.target.value)} placeholder="Ej: él/he" /></label>
+
+        <label>Foto de perfil</label>
+        <div className="row-start">
+          <button className="btn small" onClick={() => avatarIn.current.click()}>Cambiar foto</button>
+          {draft.avatar && <button className="btn small ghost" onClick={() => set('avatar', '')}>Quitar</button>}
+        </div>
+        <input ref={avatarIn} type="file" accept="image/*" hidden onChange={(e) => { pick('avatar', e.target.files[0]); e.target.value = ''; }} />
+
+        <label>Banner</label>
+        <div className="row-start">
+          <button className="btn small" onClick={() => bannerIn.current.click()}>Subir imagen</button>
+          {draft.banner && <button className="btn small ghost" onClick={() => set('banner', '')}>Quitar imagen</button>}
+          <input type="color" className="color-in" value={draft.bannerColor} onChange={(e) => set('bannerColor', e.target.value)} title="Color del banner" />
+        </div>
+        <input ref={bannerIn} type="file" accept="image/*" hidden onChange={(e) => { pick('banner', e.target.files[0]); e.target.value = ''; }} />
+
+        <label>Color del nombre (si no tienes rol con color)</label>
+        <div className="colors">
+          {COLORS.map((c) => (
+            <button type="button" key={c} className={`swatch ${c === draft.color ? 'sel' : ''}`} style={{ background: c }} onClick={() => set('color', c)} />
+          ))}
+        </div>
+
+        <label>Sobre mí
+          <textarea className="bio-in" maxLength={190} rows={4} value={draft.bio} onChange={(e) => set('bio', e.target.value)}
+            placeholder="Cuéntale a la gente algo de ti. Admite **formato**." />
+        </label>
+        <div className="hint">{190 - draft.bio.length} caracteres restantes</div>
+        {msg && <p className="hint">{msg}</p>}
+        <div className="row-end">
+          <button className="btn" disabled={busy || !dirty} onClick={save}>{busy ? 'Guardando…' : 'Guardar cambios'}</button>
+        </div>
+      </div>
+      <div>
+        <div className="section-label"><span>VISTA PREVIA</span></div>
+        <div className="preview-wrap">
+          <ProfileView profile={{ ...profile, ...draft }} state={profile.status === 'invisible' ? 'offline' : profile.status} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AccountTab({ profile }) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [msg, setMsg] = useState('');
+  async function change(e) {
+    e.preventDefault();
+    if (next.length < 6) { setMsg('La nueva contraseña debe tener al menos 6 caracteres.'); return; }
+    try {
+      const u = auth.currentUser;
+      await reauthenticateWithCredential(u, EmailAuthProvider.credential(usernameToEmail(profile.username), current));
+      await updatePassword(u, next);
+      setCurrent(''); setNext(''); setMsg('✅ Contraseña cambiada');
+    } catch (x) { setMsg(authError(x)); }
+  }
+  return (
+    <div>
+      <h2>Mi cuenta</h2>
+      <div className="account-box">
+        <div><div className="muted small-label">NOMBRE DE USUARIO</div><b>@{profile.username}</b></div>
+        <div><div className="muted small-label">NOMBRE VISIBLE</div><b>{profile.displayName}</b></div>
+      </div>
+      <p className="hint">El nombre de usuario no se puede cambiar. El nombre visible sí, en Perfil.</p>
+      <form onSubmit={change}>
+        <h3>Cambiar contraseña</h3>
+        <label>Contraseña actual<input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" /></label>
+        <label>Nueva contraseña<input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" /></label>
+        {msg && <p className="hint">{msg}</p>}
+        <div className="row-end"><button className="btn" disabled={!current || !next}>Cambiar contraseña</button></div>
+      </form>
+    </div>
+  );
+}
+
+function NotifTab({ setSound }) {
+  const [sound, setS] = useState(() => store.get('aulachat.sound', true));
+  return (
+    <div>
+      <h2>Notificaciones</h2>
+      <div className="perm-row">
+        <div>
+          <div className="perm-name">Sonido</div>
+          <div className="hint">Suena un aviso con los mensajes directos, cuando te mencionan o cuando llega un mensaje con la pestaña en segundo plano. Con "No molestar" nunca suena.</div>
+        </div>
+        <Toggle checked={sound} onChange={(v) => { setS(v); store.set('aulachat.sound', v); setSound(v); }} />
+      </div>
+    </div>
+  );
+}
