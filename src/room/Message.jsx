@@ -8,6 +8,7 @@ import { can } from '../lib/perms';
 import { QUICK_REACTIONS } from '../lib/emojis';
 import { fullDate, hhmm } from '../lib/util';
 import { isFav, toggleFav, useFavorites } from '../lib/favorites';
+import { PollView } from './Poll';
 
 function FavWrap({ type, item, children }) {
   const favs = useFavorites();
@@ -118,6 +119,7 @@ export default function Message({ m, grouped, ctx, channel, onReply, onReactPick
             <iframe className="yt" src={`https://www.youtube-nocookie.com/embed/${youtubeId(m.text)}`} title="YouTube"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen loading="lazy" />
           )}
+          {m.poll && <PollView m={m} msgRef={ref} ctx={ctx} canClose={mine || manage} />}
           {m.file && <Attachment base={ctx.base} file={m.file} />}
           {m.gif && (
             <FavWrap type="gifs" item={{ url: m.gif.url, w: m.gif.w, h: m.gif.h, title: m.gif.title || 'GIF', preview: m.gif.url }}>
@@ -156,7 +158,7 @@ export default function Message({ m, grouped, ctx, channel, onReply, onReactPick
           ))}
           <button className="picker-toggle" onClick={() => onReactPicker((e) => toggleReaction(e))} title="Más reacciones">😀＋</button>
           <button onClick={() => onReply(m)} title="Responder">↩️</button>
-          {mine && m.text !== undefined && <button onClick={() => { setDraft(m.text); setEditing(true); }} title="Editar">✏️</button>}
+          {mine && !m.poll && m.text !== undefined && <button onClick={() => { setDraft(m.text); setEditing(true); }} title="Editar">✏️</button>}
           {manage && <button onClick={togglePin} title={m.pinned ? 'Desfijar' : 'Fijar mensaje'}>{m.pinned ? '📍' : '📌'}</button>}
           {(mine || manage) && <button onClick={remove} title="Borrar" className="danger-tool">🗑️</button>}
         </div>

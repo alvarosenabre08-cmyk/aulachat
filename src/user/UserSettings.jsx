@@ -8,7 +8,7 @@ import Picker from '../room/Picker';
 
 // Los GIF subidos se guardan tal cual (si se redimensionan pierden la animación),
 // así que tienen un tamaño máximo. Los de GIPHY no tienen límite porque solo se guarda el enlace.
-const GIF_MAX = { avatar: 40 * 1024, banner: 140 * 1024 };
+const GIF_MAX = { avatar: 40 * 1024, banner: 500 * 1024 };
 import { usernameToEmail, authError } from '../auth/AuthScreen';
 import { ProfileView } from './ProfileCard';
 
@@ -105,7 +105,7 @@ function ProfileTab({ uid, profile }) {
             <Picker tabs={['gif']} initial="gif" onGif={(g) => { set('banner', g.url); setGiphyFor(null); }} onClose={() => setGiphyFor(null)} />
           </div>
         )}
-        <div className="hint">Puedes subir un GIF animado de hasta 140 KB o elegir cualquiera de GIPHY (también tus favoritos ⭐).</div>
+        <div className="hint">Puedes subir un GIF animado de hasta 500 KB o elegir cualquiera de GIPHY (también tus favoritos ⭐).</div>
         <input ref={bannerIn} type="file" accept="image/*" hidden onChange={(e) => { pick('banner', e.target.files[0]); e.target.value = ''; }} />
 
         <label>Color del nombre (si no tienes rol con color)</label>

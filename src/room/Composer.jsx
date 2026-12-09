@@ -6,14 +6,16 @@ import { fileIcon, MAX_FILE, uploadFile } from '../lib/files';
 import { fmtSize } from '../lib/util';
 import { Avatar } from '../ui';
 import Picker from './Picker';
+import { PollModal } from './Poll';
 
-const summary = (m) => (m.text || (m.file ? `📎 ${m.file.name}` : m.gif ? 'GIF' : m.sticker ? 'Sticker' : '')).slice(0, 100);
+const summary = (m) => (m.text || (m.poll ? `📊 ${m.poll.question}` : m.file ? `📎 ${m.file.name}` : m.gif ? 'GIF' : m.sticker ? 'Sticker' : '')).slice(0, 100);
 
 export default function Composer({ ctx, channel, channelLabel, replyTo, setReplyTo, pending, setPending, insertRef, placeholder }) {
   const [text, setText] = useState('');
   const [progress, setProgress] = useState(null);
   const [picker, setPicker] = useState(null); // 'emoji' | 'gif' | 'sticker'
   const [mentionIdx, setMentionIdx] = useState(0);
+  const [pollOpen, setPollOpen] = useState(false);
   const [rec, setRec] = useState(null); // { recorder, start, chunks }
   const [recSecs, setRecSecs] = useState(0);
   const fileInput = useRef(null);
@@ -195,6 +197,7 @@ export default function Composer({ ctx, channel, channelLabel, replyTo, setReply
           <button className="btn small" onClick={() => stopRec(true)}>Enviar 🎤</button>
         </div>
       )}
+      {pollOpen && <PollModal onClose={() => setPollOpen(false)} onCreate={(poll) => post({ poll })} />}
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <input ref={fileInput} type="file" hidden onChange={(e) => { pickFile(e.target.files[0]); e.target.value = ''; }} />
         <button type="button" className="icon-btn attach" title="Adjuntar archivo (máx. 5 MB)"
@@ -221,6 +224,7 @@ export default function Composer({ ctx, channel, channelLabel, replyTo, setReply
           <button type="button" className="icon-btn picker-toggle gif-btn" title="GIFs" onClick={() => setPicker(picker === 'gif' ? null : 'gif')}>GIF</button>
           <button type="button" className="icon-btn picker-toggle" title="Stickers" onClick={() => setPicker(picker === 'sticker' ? null : 'sticker')}>🗒️</button>
           <button type="button" className="icon-btn picker-toggle" title="Emojis" onClick={() => setPicker(picker === 'emoji' ? null : 'emoji')}>😀</button>
+          <button type="button" className="icon-btn" title="Crear encuesta" onClick={() => setPollOpen(true)}>📊</button>
           {window.MediaRecorder && (
             <button type="button" className="icon-btn" title="Mensaje de voz" disabled={!!rec || progress !== null} onClick={startRec}>🎤</button>
           )}

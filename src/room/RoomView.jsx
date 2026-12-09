@@ -378,7 +378,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
 
         {pins.length > 0 && (() => {
           const pm = pins[Math.min(pinIdx, pins.length - 1)];
-          const preview = pm.text || (pm.file ? `📎 ${pm.file.name}` : pm.gif ? 'GIF' : pm.sticker ? 'Sticker' : '');
+          const preview = pm.text || (pm.poll ? `📊 ${pm.poll.question}` : pm.file ? `📎 ${pm.file.name}` : pm.gif ? 'GIF' : pm.sticker ? 'Sticker' : '');
           return (
             <div className="pin-bar">
               <span className="pin-icon">📌</span>

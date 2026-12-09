@@ -101,7 +101,7 @@ export function PinnedPanel({ ctx, channel, channelLabel, onClose, onJump }) {
           <button key={m.id} className="pinned" onClick={() => { onJump(m.id); onClose(); }}>
             <b style={{ color: ctx.colorOf(m.uid, m.color) }}>{m.name}</b>
             <span className="muted"> · {m.date ? `${m.date.toLocaleDateString('es-ES')} ${hhmm(m.date)}` : ''}</span>
-            <div className="pinned-text">{m.text || (m.file ? `📎 ${m.file.name}` : m.gif ? 'GIF' : m.sticker ? 'Sticker' : '')}</div>
+            <div className="pinned-text">{m.text || (m.poll ? `📊 ${m.poll.question}` : m.file ? `📎 ${m.file.name}` : m.gif ? 'GIF' : m.sticker ? 'Sticker' : '')}</div>
           </button>
         ))}
       </div>
