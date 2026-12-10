@@ -111,6 +111,8 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
   const [inviteOpen, setInviteOpen] = useState(false);
   const [soon, setSoon] = useState({}); // canal calendario -> eventos próximos
   const [hiddenSoon, setHiddenSoon] = useState(() => store.get(`aulachat.calhide.${roomId}`, []));
+  // eventos del calendario que ya has visto (el número rojo solo cuenta los nuevos)
+  const [seenCal, setSeenCal] = useState(() => store.get(`aulachat.calseen.${roomId}`, []));
   const [pins, setPins] = useState([]);
   const [pinIdx, setPinIdx] = useState(0);
   const [unseen, setUnseen] = useState(0);
@@ -367,6 +369,15 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
   const reminders = Object.values(soon).flat()
     .filter((e) => ['Hoy', 'Mañana'].includes(whenLabel(e.day)) && !hiddenSoon.includes(e.id))
     .sort((a, b) => (a.day + (a.time || '99')).localeCompare(b.day + (b.time || '99')));
+  // al abrir un canal calendario, todo lo que hay en él cuenta como visto
+  useEffect(() => {
+    const list = soon[active];
+    if (!list || !list.length) return;
+    const fresh = list.map((e) => e.id).filter((id) => !seenCal.includes(id));
+    if (!fresh.length) return;
+    const next = [...seenCal, ...fresh].slice(-300);
+    setSeenCal(next); store.set(`aulachat.calseen.${roomId}`, next);
+  }, [active, soon]); // eslint-disable-line react-hooks/exhaustive-deps
   const hideReminder = (id) => {
     const next = [...hiddenSoon, id].slice(-100);
     setHiddenSoon(next); store.set(`aulachat.calhide.${roomId}`, next);
@@ -402,12 +413,12 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
           {channels.map((c) => {
             const unread = c.id !== active && (activity[c.id] || 0) > (lastRead[c.id] || 0);
             const cal = c.kind === 'calendar';
-            const near = cal ? (soon[c.id] || []).length : 0;
+            const near = cal && c.id !== active ? (soon[c.id] || []).filter((e) => !seenCal.includes(e.id)).length : 0;
             return (
               <div key={c.id} className={`channel ${c.id === active ? 'active' : ''} ${unread ? 'unread' : ''}`}>
                 <button onClick={() => { setActive(c.id); setPanel(null); setReplyTo(null); }}>
                   <span className="hash-sm">{cal ? '📅' : '#'}</span> {c.name}
-                  {near > 0 && <span className="cal-badge" title={`${near} en los próximos 7 días`}>{near}</span>}
+                  {near > 0 && <span className="cal-badge" title={`${near} ${near === 1 ? 'evento nuevo' : 'eventos nuevos'} en los próximos 7 días`}>{near}</span>}
                 </button>
                 {manageChannels && <button className="x" onClick={() => setEditingChannel(c)} title="Editar canal">⚙</button>}
               </div>
