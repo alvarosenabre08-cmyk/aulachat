@@ -11,7 +11,8 @@ import { GameMenu } from '../games/GameMenu';
 
 const summary = (m) => (m.text || (m.game ? '🎮 Partida' : m.battle ? '⚔️ Reto de Pokémon' : m.poll ? `📊 ${m.poll.question}` : m.file ? `📎 ${m.file.name}` : m.gif ? 'GIF' : m.sticker ? 'Sticker' : '')).slice(0, 100);
 
-export default function Composer({ ctx, channel, channelLabel, replyTo, setReplyTo, pending, setPending, insertRef, placeholder }) {
+/* colPath / typingKey / onSent: para usarla dentro de un hilo (compact quita encuestas y juegos) */
+export default function Composer({ ctx, channel, channelLabel, replyTo, setReplyTo, pending, setPending, insertRef, placeholder, colPath, typingKey, onSent, compact }) {
   const [text, setText] = useState('');
   const [progress, setProgress] = useState(null);
   const [picker, setPicker] = useState(null); // 'emoji' | 'gif' | 'sticker'
@@ -24,7 +25,7 @@ export default function Composer({ ctx, channel, channelLabel, replyTo, setReply
   const area = useRef(null);
   const lastSend = useRef(0);
   const lastTyping = useRef(0);
-  const typingRef = rtdb ? rref(rtdb, `typing/${ctx.roomId}/${ctx.keyHash}/${channel}/${ctx.user.uid}`) : null;
+  const typingRef = rtdb ? rref(rtdb, `typing/${ctx.roomId}/${ctx.keyHash}/${typingKey || channel}/${ctx.user.uid}`) : null;
 
   // otros componentes pueden insertar texto (p. ej. "@nombre")
   useEffect(() => {
@@ -61,10 +62,10 @@ export default function Composer({ ctx, channel, channelLabel, replyTo, setReply
       ...extra, createdAt: serverTimestamp(),
     };
     if (replyTo) data.reply = { id: replyTo.id, uid: replyTo.uid, name: replyTo.name, text: summary(replyTo) };
-    await addDoc(collection(db, ...ctx.base, 'channels', channel, 'messages'), data);
+    await addDoc(collection(db, ...ctx.base, ...(colPath || ['channels', channel, 'messages'])), data);
     setReplyTo(null);
     stopTyping();
-    ctx.bumpActivity(channel);
+    if (onSent) await onSent(); else ctx.bumpActivity(channel);
   }
 
   async function send() {
@@ -227,8 +228,8 @@ export default function Composer({ ctx, channel, channelLabel, replyTo, setReply
           <button type="button" className="icon-btn picker-toggle gif-btn" title="GIFs" onClick={() => setPicker(picker === 'gif' ? null : 'gif')}>GIF</button>
           <button type="button" className="icon-btn picker-toggle" title="Stickers" onClick={() => setPicker(picker === 'sticker' ? null : 'sticker')}>🗒️</button>
           <button type="button" className="icon-btn picker-toggle" title="Emojis" onClick={() => setPicker(picker === 'emoji' ? null : 'emoji')}>😀</button>
-          <button type="button" className="icon-btn" title="Crear encuesta" onClick={() => setPollOpen(true)}>📊</button>
-          <button type="button" className="icon-btn" title="Juegos" onClick={() => setGames(true)}>🎮</button>
+          {!compact && <button type="button" className="icon-btn" title="Crear encuesta" onClick={() => setPollOpen(true)}>📊</button>}
+          {!compact && <button type="button" className="icon-btn" title="Juegos" onClick={() => setGames(true)}>🎮</button>}
           {window.MediaRecorder && (
             <button type="button" className="icon-btn" title="Mensaje de voz" disabled={!!rec || progress !== null} onClick={startRec}>🎤</button>
           )}

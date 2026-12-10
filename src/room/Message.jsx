@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { deleteDoc, deleteField, doc, FieldPath, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { collection, deleteDoc, deleteField, doc, FieldPath, getDocs, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Avatar } from '../ui';
 import { Attachment, ImageViewer, removeFile } from '../lib/files';
 import { isImageUrl, Markdown, mentionsMe, youtubeId } from '../lib/markdown';
 import { can } from '../lib/perms';
 import { QUICK_REACTIONS } from '../lib/emojis';
-import { fullDate, hhmm } from '../lib/util';
+import { fullDate, hhmm, toDate } from '../lib/util';
 import { isFav, toggleFav, useFavorites } from '../lib/favorites';
 import { PollView } from './Poll';
 import { BattleCard } from '../games/BattleCard';
@@ -24,13 +24,25 @@ function FavWrap({ type, item, children }) {
   );
 }
 
-export default function Message({ m, grouped, ctx, channel, onReply, onReactPicker, onOpenProfile, highlighted }) {
+function ago(d) {
+  if (!d) return '';
+  const s = (Date.now() - d.getTime()) / 1000;
+  if (s < 60) return 'hace un momento';
+  if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+  if (s < 86400) return `hace ${Math.floor(s / 3600)} h`;
+  return `el ${d.toLocaleDateString('es-ES')}`;
+}
+
+/* colPath: dónde está el mensaje (por defecto el canal; en un hilo, .../messages/{id}/thread)
+   inThread: el mensaje está dentro de un hilo (sin fijar ni abrir otro hilo)
+   onOpenThread: abrir el hilo de este mensaje */
+export default function Message({ m, grouped, ctx, channel, colPath, inThread, onReply, onReactPicker, onOpenProfile, onOpenThread, onRemoved, highlighted, threadOpen }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.text);
   const [viewer, setViewer] = useState(null);
   const mine = m.uid === ctx.user.uid;
   const manage = can(ctx, 'manageMessages');
-  const ref = doc(db, ...ctx.base, 'channels', channel, 'messages', m.id);
+  const ref = doc(db, ...ctx.base, ...(colPath || ['channels', channel, 'messages']), m.id);
   const author = ctx.members[m.uid];
   const color = ctx.colorOf(m.uid, m.color);
   const topRole = ctx.rolesOf(m.uid)[0];
@@ -53,7 +65,16 @@ export default function Message({ m, grouped, ctx, channel, onReply, onReactPick
     if (!confirm(m.file ? '¿Borrar este mensaje y su archivo?' : '¿Borrar este mensaje?')) return;
     try {
       if (m.file) await removeFile(ctx.base, m.file).catch(() => {});
+      // si tenía hilo, borrar también sus respuestas (las que se puedan)
+      if (m.threadCount) {
+        const th = await getDocs(collection(ref, 'thread')).catch(() => null);
+        await Promise.all((th?.docs || []).map(async (d) => {
+          if (d.data().file) await removeFile(ctx.base, d.data().file).catch(() => {});
+          await deleteDoc(d.ref).catch(() => {});
+        }));
+      }
       await deleteDoc(ref);
+      onRemoved?.(m);
     } catch (e) { ctx.setErr(e.message); }
   }
 
@@ -140,6 +161,15 @@ export default function Message({ m, grouped, ctx, channel, onReply, onReactPick
             </FavWrap>
           ) : <div className="muted">[sticker borrado]</div>)}
 
+          {!inThread && m.threadCount > 0 && (
+            <button className={`thread-sum ${threadOpen ? 'open' : ''}`} onClick={() => onOpenThread?.(m)}>
+              <span className="thread-sum-icon">🧵</span>
+              <b>{m.threadCount} {m.threadCount === 1 ? 'respuesta' : 'respuestas'}</b>
+              <span className="muted">· última {ago(toDate(m.threadLast))}</span>
+              <span className="thread-sum-go">Ver hilo ›</span>
+            </button>
+          )}
+
           {reactions.length > 0 && (
             <div className="reactions">
               {reactions.map(([emoji, users]) => (
@@ -162,8 +192,9 @@ export default function Message({ m, grouped, ctx, channel, onReply, onReactPick
           ))}
           <button className="picker-toggle" onClick={() => onReactPicker((e) => toggleReaction(e))} title="Más reacciones">😀＋</button>
           <button onClick={() => onReply(m)} title="Responder">↩️</button>
+          {!inThread && onOpenThread && <button onClick={() => onOpenThread(m)} title={m.threadCount ? 'Abrir hilo' : 'Crear hilo'}>🧵</button>}
           {mine && !m.poll && m.text !== undefined && <button onClick={() => { setDraft(m.text); setEditing(true); }} title="Editar">✏️</button>}
-          {manage && <button onClick={togglePin} title={m.pinned ? 'Desfijar' : 'Fijar mensaje'}>{m.pinned ? '📍' : '📌'}</button>}
+          {manage && !inThread && <button onClick={togglePin} title={m.pinned ? 'Desfijar' : 'Fijar mensaje'}>{m.pinned ? '📍' : '📌'}</button>}
           {(mine || manage) && <button onClick={remove} title="Borrar" className="danger-tool">🗑️</button>}
         </div>
       )}

@@ -6,6 +6,7 @@ import {
 } from 'firebase/firestore';
 import { onDisconnect, onValue, ref as rref, serverTimestamp as rnow, set as rset } from 'firebase/database';
 import { auth, db, rtdb, configured, hashKey } from './firebase';
+import { redeemInvite } from './room/Invite';
 import { beep, setHash, store } from './lib/util';
 import { ErrorBoundary, Modal, RoomIcon } from './ui';
 import AuthScreen, { ensureProfile } from './auth/AuthScreen';
@@ -167,7 +168,7 @@ function Shell({ user, profile }) {
   }
 
   // si entras con un enlace de invitación, ve a explorar (allí se procesa)
-  useEffect(() => { if (/^#\/sala\//.test(location.hash)) setView({ type: 'explore' }); }, []);
+  useEffect(() => { if (/^#\/(sala|i)\//.test(location.hash)) setView({ type: 'explore' }); }, []);
 
   const joinedRooms = (rooms || []).filter((r) => joined[r.id]);
   const common = { uid, profile: p, state, quiet, sound, onSettings: () => setSettings(true), openDm };
@@ -240,7 +241,18 @@ export function Lobby({ user, profile, rooms, joinedKeys, notice, onEnter }) {
     return undefined;
   }
 
-  // Enlace de invitación: .../#/sala/ID
+  // Enlace de invitación con código: .../#/i/CODIGO (entra sin contraseña)
+  useEffect(() => {
+    const m = location.hash.match(/^#\/i\/([\w-]{6,32})/);
+    if (!m) return;
+    setMsg('Abriendo la invitación…');
+    redeemInvite(m[1])
+      .then(({ room, key }) => { setMsg(''); onEnter(room, key); })
+      .catch((e) => { setMsg(e.message); window.history.replaceState(null, '', location.pathname); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Enlace antiguo: .../#/sala/ID (pide la contraseña si la sala la tiene)
   useEffect(() => {
     const m = location.hash.match(/^#\/sala\/([\w-]+)/);
     if (!m) return;

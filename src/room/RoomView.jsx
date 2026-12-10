@@ -18,6 +18,55 @@ import { ChannelSettings, MemberList, PinnedPanel } from './Panels';
 import ProfileCard from '../user/ProfileCard';
 import UserBar from '../user/UserBar';
 import { useStatuses } from '../lib/status';
+import CalendarView, { EV_TYPES, useUpcoming, whenLabel } from './Calendar';
+import ThreadPanel from './Thread';
+import { InviteModal } from './Invite';
+import { Modal } from '../ui';
+
+// vigila los eventos próximos de un canal calendario (un componente por canal, sin pintar nada)
+function CalWatch({ base, channelId, onList }) {
+  const list = useUpcoming(base, channelId);
+  useEffect(() => { onList(channelId, list); }, [list]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onList(channelId, null), []); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+function NewChannelModal({ onClose, onCreate }) {
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState('text');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  return (
+    <Modal title="Crear canal" onClose={onClose}>
+      <form onSubmit={async (e) => {
+        e.preventDefault();
+        if (!name.trim()) return;
+        setBusy(true); setErr('');
+        try { await onCreate(name, kind); } catch (x) { setErr(x.message); setBusy(false); }
+      }}>
+        <label>Tipo de canal</label>
+        <div className="kind-pick">
+          <button type="button" className={kind === 'text' ? 'active' : ''} onClick={() => setKind('text')}>
+            <span className="kind-icon">#</span>
+            <span><b>Texto</b><small>Mensajes, imágenes, GIFs, juegos…</small></span>
+          </button>
+          <button type="button" className={kind === 'calendar' ? 'active' : ''} onClick={() => setKind('calendar')}>
+            <span className="kind-icon">📅</span>
+            <span><b>Calendario</b><small>Exámenes, entregas y eventos con cuenta atrás</small></span>
+          </button>
+        </div>
+        <label>Nombre del canal
+          <input autoFocus maxLength={24} value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === 'calendar' ? 'examenes-y-entregas' : 'nuevo-canal'} />
+        </label>
+        {err && <div className="alert">{err}</div>}
+        <div className="row-end">
+          <button type="button" className="btn ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn" disabled={busy || !name.trim()}>{busy ? 'Creando…' : 'Crear canal'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
 
 const BattleView = lazyRetry(() => import('../games/pokemon/BattleView'));
 const GameView = lazyRetry(() => import('../games/GameView'));
@@ -58,6 +107,10 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
   const [battleOpen, setBattleOpen] = useState(null);
   const [gameOpen, setGameOpen] = useState(null);
   const [clickerOpen, setClickerOpen] = useState(false);
+  const [threadId, setThreadId] = useState(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [soon, setSoon] = useState({}); // canal calendario -> eventos próximos
+  const [hiddenSoon, setHiddenSoon] = useState(() => store.get(`aulachat.calhide.${roomId}`, []));
   const [pins, setPins] = useState([]);
   const [pinIdx, setPinIdx] = useState(0);
   const [unseen, setUnseen] = useState(0);
@@ -183,7 +236,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
   useEffect(() => { document.title = `${unseen ? `(${unseen}) ` : ''}${room.name} · AulaChat`; }, [unseen, room.name]);
 
   // al cambiar de canal, empezar abajo del todo (en el último mensaje)
-  useEffect(() => { stick.current = true; setAtBottom(true); setNewCount(0); }, [active]);
+  useEffect(() => { stick.current = true; setAtBottom(true); setNewCount(0); setThreadId(null); }, [active]);
 
   // bajar al último mensaje si ya estabas abajo o lo has enviado tú
   useEffect(() => {
@@ -239,14 +292,13 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
   /* ----- canales ----- */
   const manageChannels = can(ctx, 'manageChannels');
 
-  async function createChannel(e) {
-    e.preventDefault();
-    const n = channelName(newChannel || '');
-    if (!n) return;
-    try {
-      const r = await addDoc(collection(db, ...base, 'channels'), { name: n, topic: '', createdBy: user.uid, createdAt: serverTimestamp() });
-      setActive(r.id); setNewChannel(null); setPanel(null);
-    } catch (x) { setErr(x.message); }
+  async function createChannel(name, kind) {
+    const n = channelName(name || '');
+    if (!n) throw new Error('Pon un nombre al canal');
+    const data = { name: n, topic: '', createdBy: user.uid, createdAt: serverTimestamp() };
+    if (kind === 'calendar') data.kind = 'calendar';
+    const r = await addDoc(collection(db, ...base, 'channels'), data);
+    setActive(r.id); setNewChannel(null); setPanel(null);
   }
 
   async function saveChannel(c, { name, topic }) {
@@ -259,6 +311,10 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
   // Como en Discord: borrar un canal borra también sus mensajes y archivos.
   async function removeChannel(c) {
     if (!confirm(`¿Borrar el canal #${c.name}? Se borrarán todos sus mensajes. No se puede deshacer.`)) return;
+    if (c.kind === 'calendar') {
+      const evs = await getDocs(collection(db, ...base, 'channels', c.id, 'events')).catch(() => null);
+      await Promise.all((evs?.docs || []).map((d) => deleteDoc(d.ref).catch(() => {})));
+    }
     const msgs = await getDocs(collection(db, ...base, 'channels', c.id, 'messages'));
     await Promise.all(msgs.docs.map(async (d) => {
       const f = d.data().file;
@@ -301,16 +357,26 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
     try { await deleteDoc(doc(db, 'rooms', roomId)); } catch (x) { setErr(x.message); }
   }
 
-  const copyInvite = async () => {
-    const url = `${location.origin}${location.pathname}#/sala/${roomId}`;
-    try { await navigator.clipboard.writeText(url); alert(`Enlace copiado:\n${url}${room.locked ? '\n\n(Pasa también la contraseña)' : ''}`); }
-    catch { prompt('Copia este enlace:', url); }
+  const onSoon = useCallback((cid, list) => setSoon((s) => {
+    const n = { ...s };
+    if (list) n[cid] = list; else delete n[cid];
+    return n;
+  }), []);
+  const calendars = channels.filter((c) => c.kind === 'calendar');
+  // aviso: lo que hay hoy o mañana en cualquier calendario
+  const reminders = Object.values(soon).flat()
+    .filter((e) => ['Hoy', 'Mañana'].includes(whenLabel(e.day)) && !hiddenSoon.includes(e.id))
+    .sort((a, b) => (a.day + (a.time || '99')).localeCompare(b.day + (b.time || '99')));
+  const hideReminder = (id) => {
+    const next = [...hiddenSoon, id].slice(-100);
+    setHiddenSoon(next); store.set(`aulachat.calhide.${roomId}`, next);
   };
 
   const activeChannel = channels.find((c) => c.id === active);
   const q = search.trim().toLowerCase();
   const shown = q ? messages.filter((m) => `${m.text} ${m.name} ${m.file?.name || ''}`.toLowerCase().includes(q)) : messages;
   const label = activeChannel?.name || 'general';
+  const isCal = activeChannel?.kind === 'calendar';
   const typers = Object.entries(typingMap)
     .filter(([uid, t]) => uid !== user.uid && typeof t === 'number' && now + offset - t < 7000)
     .map(([uid]) => members[uid]?.name || 'Alguien');
@@ -324,31 +390,30 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
           <span className="muted">⚙</span>
         </button>
         <div className="side-actions">
-          <button className="btn small ghost" onClick={copyInvite}>🔗 Invitar</button>
+          <button className="btn small ghost" onClick={() => setInviteOpen(true)}>🔗 Invitar</button>
           {!isOwner && <button className="btn small ghost danger" onClick={leaveRoom}>Salir de la sala</button>}
         </div>
         <div className="section-label">
           <span>CANALES DE TEXTO</span>
           {manageChannels && <button className="icon-btn" onClick={() => setNewChannel('')} title="Crear canal">＋</button>}
+          {calendars.map((c) => <CalWatch key={c.id} base={base} channelId={c.id} onList={onSoon} />)}
         </div>
         <nav className="channels">
           {channels.map((c) => {
             const unread = c.id !== active && (activity[c.id] || 0) > (lastRead[c.id] || 0);
+            const cal = c.kind === 'calendar';
+            const near = cal ? (soon[c.id] || []).length : 0;
             return (
               <div key={c.id} className={`channel ${c.id === active ? 'active' : ''} ${unread ? 'unread' : ''}`}>
                 <button onClick={() => { setActive(c.id); setPanel(null); setReplyTo(null); }}>
-                  <span className="hash-sm">#</span> {c.name}
+                  <span className="hash-sm">{cal ? '📅' : '#'}</span> {c.name}
+                  {near > 0 && <span className="cal-badge" title={`${near} en los próximos 7 días`}>{near}</span>}
                 </button>
                 {manageChannels && <button className="x" onClick={() => setEditingChannel(c)} title="Editar canal">⚙</button>}
               </div>
             );
           })}
-          {newChannel !== null && (
-            <form onSubmit={createChannel} className="new-channel">
-              <input autoFocus maxLength={24} value={newChannel} placeholder="nombre-del-canal"
-                onChange={(e) => setNewChannel(e.target.value)} onBlur={() => !newChannel && setNewChannel(null)} />
-            </form>
-          )}
+
         </nav>
         <UserBar uid={user.uid} profile={profile} state={state} nameColor={colorOf(user.uid, profile.color)} onSettings={onSettings} />
       </aside>
@@ -369,7 +434,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
         {dragging && <div className="drop-hint">Suelta el archivo para enviarlo a #{label}</div>}
         <header className="chat-head">
           <button className="icon-btn mobile-only" onClick={() => setPanel(panel === 'channels' ? null : 'channels')}>☰</button>
-          <span className="hash">#</span>
+          <span className="hash">{isCal ? '📅' : '#'}</span>
           <b>{label}</b>
           {activeChannel?.topic && <span className="topic" title={activeChannel.topic}>{activeChannel.topic}</span>}
           <span className="spacer" />
@@ -377,14 +442,32 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
             <button className="icon-btn" onClick={() => setEditingChannel(activeChannel)} title="Editar canal">⚙</button>
           )}
           <button className="icon-btn ck-open" onClick={() => setClickerOpen(true)} title="Clicker de la sala">📚 Clicker</button>
-          <button className="icon-btn" onClick={() => setPinned(true)} title="Mensajes fijados">📌{pins.length > 0 && <small> {pins.length}</small>}</button>
-          <input className="chat-search" placeholder="Buscar" value={search} onChange={(e) => setSearch(e.target.value)} />
+          {!isCal && <button className="icon-btn" onClick={() => setPinned(true)} title="Mensajes fijados">📌{pins.length > 0 && <small> {pins.length}</small>}</button>}
+          {!isCal && <input className="chat-search" placeholder="Buscar" value={search} onChange={(e) => setSearch(e.target.value)} />}
           <button className="icon-btn" onClick={() => setPanel(panel === 'members' ? null : 'members')} title="Miembros">
             👥 {online ? online.size : memberList.length}
           </button>
         </header>
 
-        {pins.length > 0 && (() => {
+        {reminders.length > 0 && (
+          <div className="cal-remind">
+            {reminders.slice(0, 3).map((e) => {
+              const t = EV_TYPES[e.type] || EV_TYPES.evento;
+              return (
+                <div key={e.id} className="cal-remind-row" style={{ '--evc': t.color }}>
+                  <button className="cal-remind-main" onClick={() => setActive(e.channel)} title="Ver en el calendario">
+                    <span>{t.icon}</span>
+                    <b>{whenLabel(e.day)}{e.time ? ` a las ${e.time}` : ''}:</b>
+                    <span className="cal-remind-text">{e.title}{e.subject ? ` (${e.subject})` : ''}</span>
+                  </button>
+                  <button className="icon-btn" onClick={() => hideReminder(e.id)} title="Ocultar aviso">✕</button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {isCal && activeChannel && <CalendarView ctx={ctx} channel={activeChannel} />}
+        {!isCal && pins.length > 0 && (() => {
           const pm = pins[Math.min(pinIdx, pins.length - 1)];
           const preview = pm.text || (pm.game ? '🎮 Partida' : pm.battle ? '⚔️ Reto de Pokémon' : pm.poll ? `📊 ${pm.poll.question}` : pm.file ? `📎 ${pm.file.name}` : pm.gif ? 'GIF' : pm.sticker ? 'Sticker' : '');
           return (
@@ -404,6 +487,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
             </div>
           );
         })()}
+        {!isCal && <>
         <div className="messages" ref={listRef} onScroll={onScroll} onLoadCapture={onMediaLoad}>
           <div className="welcome">
             <div className="welcome-icon">#</div>
@@ -428,11 +512,15 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
                   onReply={setReplyTo}
                   onReactPicker={(fn) => setReactPicker(() => fn)}
                   onOpenProfile={setProfileUid}
+                  onOpenThread={(msg) => setThreadId(msg.id)}
+                  threadOpen={threadId === m.id}
                 />
               </div>
             );
           })}
         </div>
+
+        </>}
 
         {reactPicker && (
           <div className="react-picker-wrap">
@@ -441,6 +529,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
         )}
 
         {err && <div className="alert inline" onClick={() => setErr('')}>{err} (toca para cerrar)</div>}
+        {!isCal && <>
         <JumpToBottom show={!atBottom} count={newCount} onClick={goBottom} />
         <Composer
           ctx={ctx} channel={active} channelLabel={label}
@@ -454,7 +543,17 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
               <b>{typers.slice(0, 3).join(', ')}</b>{typers.length > 3 ? ' y más' : ''} {typers.length === 1 ? 'está' : 'están'} escribiendo…</>
           )}
         </div>
+        </>}
       </section>
+
+      {threadId && !isCal && (
+        <ErrorBoundary inline onReset={() => setThreadId(null)}>
+          <ThreadPanel key={threadId} ctx={ctx} channel={active} channelLabel={label} parentId={threadId}
+            onClose={() => setThreadId(null)} onOpenProfile={setProfileUid} onReactPicker={(fn) => setReactPicker(() => fn)} />
+        </ErrorBoundary>
+      )}
+      {newChannel !== null && <NewChannelModal onClose={() => setNewChannel(null)} onCreate={createChannel} />}
+      {inviteOpen && <InviteModal ctx={ctx} room={room} onClose={() => setInviteOpen(false)} />}
 
       <MemberList ctx={ctx} statuses={statuses} open={panel === 'members'} onOpenProfile={setProfileUid} />
       {panel && <div className="scrim" onClick={() => setPanel(null)} />}
@@ -490,9 +589,6 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
               <Suspense fallback={<div className="pk-center muted">Cargando…</div>}>
                 <Clicker roomId={roomId} keyHash={keyHash} uid={user.uid} name={profile.name || 'Alguien'}
                   canLaunch={isOwner || !!myPerms.admin}
-                  announce={(text) => addDoc(collection(db, ...base, 'channels', active, 'messages'), {
-                    uid: user.uid, name: (profile.name || 'Alguien').slice(0, 24), color: profile.color || '#4f7cff', text: text.slice(0, 1000), createdAt: serverTimestamp(),
-                  }).then(() => bumpActivity(active)).catch(() => {})}
                   onClose={() => setClickerOpen(false)} />
               </Suspense>
             </div>

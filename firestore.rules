@@ -33,6 +33,37 @@ service cloud.firestore {
     }
     function giphyUrl(u) { return u is string && u.matches('https://(media[0-9]*|i)[.]giphy[.]com/.*'); }
 
+    /* ---------- invitaciones: invites/{codigo} ---------- */
+    match /invites/{code} {
+      function inviteValid() {
+        return (resource.data.expiresAt == null || request.time < resource.data.expiresAt)
+          && (resource.data.maxUses == 0 || resource.data.uses < resource.data.maxUses);
+      }
+      // con el código se puede leer si sigue valiendo; el que la creó siempre la ve
+      allow get: if signedIn() && (inviteValid() || resource.data.by == request.auth.uid);
+      // listar: solo las tuyas
+      allow list: if signedIn() && resource.data.by == request.auth.uid;
+      allow create: if signedIn()
+        && code.size() >= 8 && code.size() <= 32
+        && request.resource.data.keys().hasOnly(['roomId', 'roomName', 'key', 'by', 'byName', 'expiresAt', 'maxUses', 'uses', 'createdAt'])
+        && request.resource.data.by == request.auth.uid
+        && hasKey(request.resource.data.roomId, request.resource.data.key)
+        && okString(request.resource.data.roomName, 1, 40)
+        && okString(request.resource.data.byName, 1, 24)
+        && (request.resource.data.expiresAt == null
+            || (request.resource.data.expiresAt is timestamp && request.resource.data.expiresAt > request.time))
+        && request.resource.data.maxUses is int && request.resource.data.maxUses >= 0 && request.resource.data.maxUses <= 100
+        && request.resource.data.uses == 0
+        && request.resource.data.createdAt == request.time;
+      // usarla: sumar 1 uso mientras valga
+      allow update: if signedIn() && inviteValid()
+        && changed().hasOnly(['uses'])
+        && request.resource.data.uses == resource.data.uses + 1;
+      // anularla: quien la creó o un admin de la sala
+      allow delete: if signedIn()
+        && (resource.data.by == request.auth.uid || isAdmin(resource.data.roomId, resource.data.key));
+    }
+
     match /rooms/{roomId} {
       allow read: if signedIn();
       allow create: if signedIn()
@@ -64,7 +95,8 @@ service cloud.firestore {
           allow read: if signedIn() && hasKey(roomId, key);
           allow create: if signedIn()
             && existsAfter(keyPath(roomId, key))
-            && request.resource.data.keys().hasOnly(['name', 'topic', 'createdBy', 'createdAt'])
+            && request.resource.data.keys().hasOnly(['name', 'topic', 'createdBy', 'createdAt', 'kind'])
+            && request.resource.data.get('kind', 'text') in ['text', 'calendar']
             && okString(request.resource.data.name, 1, 24)
             && okString(request.resource.data.get('topic', ''), 0, 120)
             && request.resource.data.createdBy == request.auth.uid
@@ -130,11 +162,78 @@ service cloud.firestore {
               || (changed().hasOnly(['pinned', 'pinnedAt']) && request.resource.data.pinned is bool
                 && request.resource.data.pinnedAt == request.time
                 && can(roomId, key, 'manageMessages'))
+              // contador del hilo: sube o baja de uno en uno
+              || (changed().hasOnly(['threadCount', 'threadLast'])
+                && request.resource.data.threadCount is int
+                && request.resource.data.threadCount >= 0
+                && request.resource.data.threadCount <= resource.data.get('threadCount', 0) + 1
+                && request.resource.data.threadCount >= resource.data.get('threadCount', 0) - 1
+                && request.resource.data.threadLast == request.time)
             );
             allow delete: if signedIn() && hasKey(roomId, key)
               && (resource.data.uid == request.auth.uid
                   || can(roomId, key, 'manageMessages')
                   || can(roomId, key, 'manageChannels'));
+
+            /* ---------- hilos: respuestas a un mensaje ---------- */
+            match /thread/{replyId} {
+              allow read: if signedIn() && hasKey(roomId, key);
+              allow create: if signedIn() && hasKey(roomId, key)
+                && request.resource.data.keys().hasOnly(['uid', 'name', 'color', 'text', 'file', 'gif', 'sticker', 'reply', 'createdAt'])
+                && request.resource.data.uid == request.auth.uid
+                && okString(request.resource.data.name, 1, 24)
+                && okString(request.resource.data.color, 4, 9)
+                && okString(request.resource.data.text, 0, 1000)
+                && (request.resource.data.text.size() > 0
+                    || request.resource.data.get('file', null) is map
+                    || request.resource.data.get('gif', null) is map
+                    || request.resource.data.get('sticker', null) is map)
+                && (!('gif' in request.resource.data) || giphyUrl(request.resource.data.gif.url))
+                && (!('sticker' in request.resource.data)
+                    || request.resource.data.sticker.kind == 'room'
+                    || giphyUrl(request.resource.data.sticker.url))
+                && (!('reply' in request.resource.data) || request.resource.data.reply is map)
+                && request.resource.data.createdAt == request.time;
+              allow update: if signedIn() && hasKey(roomId, key) && (
+                (changed().hasOnly(['reactions']) && request.resource.data.reactions is map
+                  && request.resource.data.reactions.size() <= 20)
+                || (resource.data.uid == request.auth.uid
+                  && changed().hasOnly(['text', 'editedAt'])
+                  && okString(request.resource.data.text, 0, 1000)
+                  && request.resource.data.editedAt == request.time)
+              );
+              allow delete: if signedIn() && hasKey(roomId, key)
+                && (resource.data.uid == request.auth.uid
+                    || can(roomId, key, 'manageMessages')
+                    || can(roomId, key, 'manageChannels'));
+            }
+          }
+
+          /* ---------- calendario: eventos de un canal de tipo calendario ---------- */
+          match /events/{eventId} {
+            function evOk() {
+              return okString(request.resource.data.title, 1, 80)
+                && request.resource.data.type in ['examen', 'entrega', 'evento']
+                && okString(request.resource.data.subject, 0, 40)
+                && request.resource.data.day is string
+                && request.resource.data.day.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+                && okString(request.resource.data.time, 0, 5)
+                && okString(request.resource.data.notes, 0, 300);
+            }
+            allow read: if signedIn() && hasKey(roomId, key);
+            allow create: if signedIn() && hasKey(roomId, key)
+              && get(/databases/$(database)/documents/rooms/$(roomId)/keys/$(key)/channels/$(channelId)).data.get('kind', 'text') == 'calendar'
+              && request.resource.data.keys().hasOnly(['title', 'type', 'subject', 'day', 'time', 'notes', 'uid', 'name', 'createdAt'])
+              && evOk()
+              && request.resource.data.uid == request.auth.uid
+              && okString(request.resource.data.name, 1, 24)
+              && request.resource.data.createdAt == request.time;
+            allow update: if signedIn() && hasKey(roomId, key)
+              && changed().hasOnly(['title', 'type', 'subject', 'day', 'time', 'notes'])
+              && evOk()
+              && (resource.data.uid == request.auth.uid || can(roomId, key, 'manageChannels') || can(roomId, key, 'manageMessages'));
+            allow delete: if signedIn() && hasKey(roomId, key)
+              && (resource.data.uid == request.auth.uid || can(roomId, key, 'manageChannels') || can(roomId, key, 'manageMessages'));
           }
         }
 
