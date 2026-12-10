@@ -113,6 +113,12 @@ const SYNC_MS = 33; // 30 envíos/s
 const SYNC_MS_CROWDED = 50; // 20 envíos/s cuando hay más de 8 jugadores
 const KICK_HOLD_MS = 120; // un toque corto cuenta como chut
 const GOAL_RESET_MS = 2000; // tiempo entre el gol y el saque
+// Repetición del gol (como Rocket League): se graba lo que se dibuja, no gasta red
+const REPLAY_SECONDS = 3.2; // segundos de juego que se repiten
+const REPLAY_SPEED = 0.6; // cámara lenta
+const REPLAY_DELAY_MS = 900; // tras la celebración
+const REPLAY_EXTRA_MS = 4800; // el saque espera esto de más cuando hay repeticiones
+const REC_KEEP_MS = 5000; // cuánto se guarda en memoria
 const CENTER_R = 75; // círculo central (saque)
 const ROOM_STALE_MS = 10 * 60 * 1000; // salas sin actividad 10 min → se borran
 const ACTIVE_EVERY_MS = 60 * 1000; // el host marca la sala como activa cada minuto
@@ -807,6 +813,77 @@ function nameSprite(name, isMe) {
 const drawSprite = (ctx, s, x, y) =>
   ctx.drawImage(s.c, x - s.size / 2, y - s.size / 2, s.size, s.size);
 
+// Dibuja un fotograma de la repetición con cámara que sigue al balón
+let replayCanvas = null;
+function renderReplay(ctx, field, rp, now, myUid) {
+  const frames = rp.frames;
+  const t0 = frames[0].t;
+  const rt = t0 + Math.max(0, now - rp.start) * REPLAY_SPEED;
+  let i = rp.i || 0;
+  while (i < frames.length - 2 && frames[i + 1].t <= rt) i++;
+  rp.i = i;
+  const a = frames[i];
+  const b = frames[Math.min(i + 1, frames.length - 1)];
+  const k = b.t > a.t ? Math.min(1, Math.max(0, (rt - a.t) / (b.t - a.t))) : 0;
+  const players = {};
+  for (const id in a.p) {
+    const pa = a.p[id];
+    const pb = b.p[id] || pa;
+    players[id] = { dx: lerp(pa.x, pb.x, k), dy: lerp(pa.y, pb.y, k), team: pa.team, isKicking: pa.kick, num: pa.num, name: pa.name };
+  }
+  const trail = [];
+  for (let j = i; j >= 0 && trail.length < 8; j--) trail.push({ x: frames[j].b.x, y: frames[j].b.y });
+  const ball = { x: lerp(a.b.x, b.b.x, k), y: lerp(a.b.y, b.b.y, k), vx: a.b.vx, vy: a.b.vy, trail };
+
+  if (!replayCanvas) {
+    replayCanvas = document.createElement("canvas");
+    replayCanvas.width = CW * DPR;
+    replayCanvas.height = CH * DPR;
+  }
+  const off = replayCanvas.getContext("2d", { alpha: false });
+  renderGame(off, field, players, ball, [], { shake: 0, flash: 0 }, myUid, null);
+
+  // cámara: zoom suave que sigue al balón
+  const z = 1.45;
+  rp.cx = rp.cx === undefined ? ball.x : lerp(rp.cx, ball.x, 0.12);
+  rp.cy = rp.cy === undefined ? ball.y : lerp(rp.cy, ball.y, 0.12);
+  const vw = CW / z;
+  const vh = CH / z;
+  const sx = Math.max(0, Math.min(CW - vw, rp.cx - vw / 2));
+  const sy = Math.max(0, Math.min(CH - vh, rp.cy - vh / 2));
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(replayCanvas, sx * DPR, sy * DPR, vw * DPR, vh * DPR, 0, 0, CW * DPR, CH * DPR);
+
+  // franjas de cine, rótulos
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const bar = 34;
+  ctx.fillStyle = "rgba(0,0,0,0.85)";
+  ctx.fillRect(0, 0, CW, bar);
+  ctx.fillRect(0, CH - bar, CW, bar);
+  const blink = Math.floor(now / 500) % 2 === 0;
+  ctx.font = "900 18px system-ui, sans-serif";
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.fillStyle = blink ? "#ff3b3b" : "#7a1a1a";
+  ctx.beginPath();
+  ctx.arc(26, bar / 2, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText("REPETICIÓN", 42, bar / 2 + 1);
+  ctx.font = "700 13px system-ui, sans-serif";
+  ctx.fillStyle = "rgba(255,255,255,0.6)";
+  ctx.textAlign = "right";
+  ctx.fillText(`x${REPLAY_SPEED}`, CW - 20, bar / 2 + 1);
+  if (rp.text) {
+    ctx.textAlign = "center";
+    ctx.font = "900 20px system-ui, sans-serif";
+    ctx.fillStyle = rp.color || "#ffffff";
+    ctx.fillText(rp.text, CW / 2, CH - bar / 2 + 1);
+  }
+  ctx.textAlign = "left";
+  return rt >= frames[frames.length - 1].t; // ¿ha terminado?
+}
+
 function renderGame(
   ctx,
   field,
@@ -1031,6 +1108,10 @@ export default function Haxball({ embed }) {
   const handoffRef = useRef(false);
   const handoffUntil = useRef(0);
   const lastTouchSids = useRef({ last: "", prev: "" });
+  const recRef = useRef([]); // últimos segundos dibujados (para la repetición)
+  const frameNow = useRef(0);
+  const replayRef = useRef(null);
+  const [replayOn, setReplayOn] = useState(false);
 
   const canvasRef = useRef(null);
   const keys = useRef({});
@@ -1316,6 +1397,7 @@ export default function Haxball({ embed }) {
       speedRef.current = m.speed || DEFAULT_SPEED;
       scoresRef.current = { red: m.scoreRed || 0, blue: m.scoreBlue || 0 };
       goalOpen.current = (m.goalAt || 0) > (m.kickoff || 0);
+      if (replayRef.current && (m.kickoff || 0) > (m.goalAt || 0)) { replayRef.current = null; setReplayOn(false); }
 
       // El host programa el saque 2 s después de cada gol
       if (
@@ -1324,7 +1406,7 @@ export default function Haxball({ embed }) {
         m.phase !== "over" &&
         !kickoffTimer.current
       ) {
-        kickoffTimer.current = setTimeout(() => doKickoff(), GOAL_RESET_MS);
+        kickoffTimer.current = setTimeout(() => doKickoff(), GOAL_RESET_MS + (m.replays === false ? 0 : REPLAY_EXTRA_MS));
       }
 
       // Efectos del gol
@@ -1334,6 +1416,17 @@ export default function Haxball({ embed }) {
       } else if (goalAt !== lastGoalAt.current) {
         lastGoalAt.current = goalAt;
         const scoredRed = m.lastGoalTeam === "red";
+        if (m.replays !== false && recRef.current.length > 10) {
+          const nowP = frameNow.current; // mismo reloj que los fotogramas
+          const frames = recRef.current.filter((f) => f.t >= nowP - REPLAY_SECONDS * 1000);
+          if (frames.length > 10) {
+            replayRef.current = {
+              frames, start: nowP + REPLAY_DELAY_MS, goalAt,
+              text: m.banner || "", color: scoredRed ? RED_LIGHT : BLUE_LIGHT,
+            };
+            setReplayOn(true);
+          }
+        }
         sounds.playGoal();
         fx.current.shake = 6;
         fx.current.flash = 1;
@@ -2275,6 +2368,7 @@ export default function Haxball({ embed }) {
     };
 
     const frame = (now) => {
+      frameNow.current = now;
       const dt = Math.min((now - last) / 1000, 0.1);
       last = now;
       const tickRate = 60 * speedRef.current;
@@ -2443,16 +2537,33 @@ export default function Haxball({ embed }) {
         b.y = lerp(b.py ?? by, by, alpha);
       }
       const km = metaNow.current;
-      renderGame(
-        ctx,
-        field,
-        all,
-        b,
-        particles.current,
-        fx.current,
-        uid,
-        km.kickoffActive ? km.kickoffTeam || "red" : null
-      );
+      const rp = replayRef.current;
+      if (rp && now >= rp.start) {
+        // Repetición del gol
+        if (renderReplay(ctx, field, rp, now, uid)) { replayRef.current = null; setReplayOn(false); }
+      } else {
+        renderGame(
+          ctx,
+          field,
+          all,
+          b,
+          particles.current,
+          fx.current,
+          uid,
+          km.kickoffActive ? km.kickoffTeam || "red" : null
+        );
+        // Grabo lo que se ve (para la repetición), salvo mientras se espera a la repetición
+        if (!rp) {
+          const fr = { t: now, b: { x: b.x, y: b.y, vx: b.vx, vy: b.vy }, p: {} };
+          for (const id in all) {
+            const p = all[id];
+            fr.p[id] = { x: p.dx ?? p.x, y: p.dy ?? p.y, team: p.team, kick: !!p.isKicking, num: p.num, name: p.name };
+          }
+          const rec = recRef.current;
+          rec.push(fr);
+          while (rec.length && now - rec[0].t > REC_KEEP_MS) rec.shift();
+        }
+      }
       b.x = bx;
       b.y = by;
 
@@ -3120,6 +3231,16 @@ export default function Haxball({ embed }) {
                       : "Solo el host puede cambiar la velocidad"
                   }
                 >
+                  <button
+                    onClick={() => amHost && update(ref(db, `rooms/${roomId}/meta`), { replays: meta?.replays === false }).catch(() => {})}
+                    disabled={!amHost}
+                    title={amHost ? "Repetición de los goles" : "Solo el host puede cambiarlo"}
+                    className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black transition ${
+                      meta?.replays !== false ? "bg-amber-400 text-slate-950" : "text-slate-400 enabled:hover:text-white disabled:opacity-60"
+                    }`}
+                  >
+                    🎬 {meta?.replays !== false ? "REPLAY" : "SIN REPLAY"}
+                  </button>
                   {SPEEDS.map((p) => (
                     <button
                       key={p.val}
@@ -3158,6 +3279,31 @@ export default function Haxball({ embed }) {
                 height={CH * DPR}
                 className="w-full h-auto block"
               />
+              {replayOn && (
+                <div className="absolute right-3 bottom-12 z-10 flex gap-2">
+                  {amHost ? (
+                    <button
+                      onClick={() => {
+                        clearTimeout(kickoffTimer.current);
+                        kickoffTimer.current = null;
+                        replayRef.current = null;
+                        setReplayOn(false);
+                        kickoffFn.current?.({});
+                      }}
+                      className="bg-slate-950/80 hover:bg-slate-900 text-white text-xs font-black px-4 py-2 rounded-full border border-slate-700"
+                    >
+                      ⏩ Saltar repetición
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => { replayRef.current = null; setReplayOn(false); }}
+                      className="bg-slate-950/80 hover:bg-slate-900 text-white text-xs font-black px-4 py-2 rounded-full border border-slate-700"
+                    >
+                      ⏩ Saltar
+                    </button>
+                  )}
+                </div>
+              )}
               {handoff && (
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
                   <div className="bg-slate-950/80 text-amber-300 text-sm font-black px-5 py-2 rounded-full shadow">
