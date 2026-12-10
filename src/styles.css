@@ -660,13 +660,13 @@ button.game-option:hover { border-color: var(--accent); }
 .chess-main { display: flex; flex-direction: column; gap: 6px; }
 .chess-side { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .chess-captured { font-size: 18px; letter-spacing: -2px; opacity: .8; }
-.chess-board { display: grid; grid-template-columns: repeat(8, 1fr); width: min(62vh, 72vw, 560px); aspect-ratio: 1; border-radius: 6px; overflow: hidden; box-shadow: 0 6px 20px rgba(0, 0, 0, .4); }
-.chess-sq { position: relative; display: grid; place-items: center; cursor: pointer; user-select: none; }
+.chess-board { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); width: min(68vh, 90vw, 600px); height: min(68vh, 90vw, 600px); aspect-ratio: 1; border-radius: 6px; overflow: hidden; box-shadow: 0 6px 20px rgba(0, 0, 0, .4); flex-shrink: 0; }
+.chess-sq { position: relative; display: grid; place-items: center; cursor: pointer; user-select: none; min-width: 0; min-height: 0; overflow: hidden; aspect-ratio: 1; }
 .chess-sq.light { background: #eeeed2; } .chess-sq.dark { background: #769656; }
 .chess-sq.last.light { background: #f6f669; } .chess-sq.last.dark { background: #baca2b; }
 .chess-sq.sel { box-shadow: inset 0 0 0 4px #4f7cff; }
 .chess-sq.check { background: radial-gradient(circle, #ff4d4d 0%, #e5484d 40%, transparent 75%) !important; }
-.chess-piece { font-size: min(6.2vh, 7vw, 54px); line-height: 1; z-index: 1; }
+.chess-piece { font-size: min(6vh, 6.8vw, 50px); line-height: 1; z-index: 1; pointer-events: none; }
 .chess-piece.w { color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 2px 3px rgba(0, 0, 0, .5); }
 .chess-piece.b { color: #111; text-shadow: 0 1px 1px rgba(255, 255, 255, .4); }
 .chess-dot { position: absolute; width: 28%; height: 28%; border-radius: 50%; background: rgba(0, 0, 0, .22); }
