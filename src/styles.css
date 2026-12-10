@@ -795,3 +795,8 @@ button.game-option:hover { border-color: var(--accent); }
   .pk-sprite-box { width: 160px; height: 130px; } .pk-sprite-box.back { width: 180px; height: 150px; }
   .pk-sprite { max-width: 160px; max-height: 150px; }
 }
+
+/* Haxball dentro de AulaChat */
+.gw-haxball { width: min(1280px, 100%); height: min(900px, 100%); }
+.hx-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.hx-wrap > div { flex: 1; min-height: 0; }

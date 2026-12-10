@@ -28,7 +28,7 @@ export function GameCard({ ctx, gameId }) {
         playerIds: arrayUnion(me),
         ...(two ? { status: 'active' } : {}),
       });
-      if (two) ctx.openGame(gameId);
+      if (two || g.type === 'haxball') ctx.openGame(gameId);
     } catch (e) { ctx.setErr(e.code === 'permission-denied' ? 'La partida ya ha empezado o está llena.' : e.message); }
   }
   const cancel = () => updateDoc(ref, { status: 'cancelled' }).catch((e) => ctx.setErr(e.message));
@@ -47,11 +47,14 @@ export function GameCard({ ctx, gameId }) {
         </div>
       </div>
       {g.status === 'active' && <div className="battle-card-state">🔴 En curso</div>}
+      {g.type === 'haxball' && g.status === 'open' && (
+        <div className="battle-card-state">{g.state?.result ? <>Último partido: <b>{g.state.result}</b></> : '⚽ Campo abierto: entra cuando quieras'}</div>
+      )}
       {g.status === 'done' && <div className="battle-card-state">🏆 {winnerName === 'Empate' ? 'Empate' : <>Ha ganado <b>{winnerName || '—'}</b></>}</div>}
       <div className="battle-card-actions">
         {g.status === 'open' && !inGame && !full && <button className="btn small" onClick={join}>{info.max === 2 ? 'Aceptar reto' : 'Unirse'}</button>}
-        {g.status === 'open' && inGame && info.max > 2 && <button className="btn small" onClick={() => ctx.openGame(gameId)}>{isHost ? 'Abrir sala' : 'Entrar a la sala'}</button>}
-        {g.status === 'open' && isHost && <button className="btn small ghost" onClick={cancel}>Cancelar</button>}
+        {g.status === 'open' && inGame && info.max > 2 && <button className="btn small" onClick={() => ctx.openGame(gameId)}>{g.type === 'haxball' ? '⚽ Jugar' : isHost ? 'Abrir sala' : 'Entrar a la sala'}</button>}
+        {g.status === 'open' && isHost && <button className="btn small ghost" onClick={cancel}>{g.type === 'haxball' ? 'Cerrar campo' : 'Cancelar'}</button>}
         {g.status === 'active' && <button className="btn small" onClick={() => ctx.openGame(gameId)}>{inGame ? '🎮 Jugar' : '👀 Mirar'}</button>}
         {g.status === 'done' && <button className="btn small ghost" onClick={() => ctx.openGame(gameId)}>Ver resultado</button>}
       </div>

@@ -6,6 +6,11 @@ import Connect4 from './c4/Connect4';
 import ChessGame from './chess/ChessGame';
 import Quiz from './quiz/Quiz';
 import Draw from './draw/Draw';
+import { lazyRetry } from '../ui';
+import { Suspense } from 'react';
+import { updateDoc } from 'firebase/firestore';
+
+const Haxball = lazyRetry(() => import('./haxball/Haxball'));
 
 /* Ventana de una partida (se carga solo al abrir un juego). */
 export default function GameView({ base, gid, uid, profile, onClose }) {
@@ -25,6 +30,25 @@ export default function GameView({ base, gid, uid, profile, onClose }) {
   else if (g.type === 'chess') body = <ChessGame {...props} />;
   else if (g.type === 'quiz') body = <Quiz {...props} />;
   else if (g.type === 'draw') body = <Draw {...props} />;
+  else if (g.type === 'haxball') {
+    body = (
+      <div className="hx-root hx-wrap">
+        <Suspense fallback={<div className="pk-center muted">Cargando el campo…</div>}>
+          <Haxball embed={{
+            name: props.me.name || 'Jugador',
+            code: g.state.code,
+            roomName: g.state.name,
+            onLeave: onClose,
+            onResult: (r) => {
+              if (!g.playerIds.includes(uid)) return;
+              const txt = `🔴 ${r.red} - ${r.blue} 🔵${r.winner === 'red' ? ' · ganan los rojos' : r.winner === 'blue' ? ' · ganan los azules' : ''}`;
+              updateDoc(gref, { 'state.result': txt }).catch(() => {});
+            },
+          }} />
+        </Suspense>
+      </div>
+    );
+  }
 
   return (
     <div className="overlay pk-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>

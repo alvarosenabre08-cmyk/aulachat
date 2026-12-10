@@ -1,0 +1,9 @@
+@tailwind utilities;
+
+/* Pequeño "reset" solo dentro del juego (Tailwind normalmente lo pone en toda la web) */
+.hx-root *, .hx-root *::before, .hx-root *::after { box-sizing: border-box; border-width: 0; border-style: solid; border-color: currentColor; }
+.hx-root h1, .hx-root h2, .hx-root h3, .hx-root p { margin: 0; }
+.hx-root button { background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
+.hx-root input, .hx-root select { font: inherit; color: inherit; }
+.hx-root img, .hx-root canvas, .hx-root svg { display: block; }
+.hx-root ul { list-style: none; margin: 0; padding: 0; }

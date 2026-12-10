@@ -88,6 +88,11 @@ export function GameMenu({ ctx, onClose, post }) {
           <button key={type} className="game-option" disabled={busy}
             onClick={() => {
               if (type === 'quiz' || type === 'draw') setView(type);
+              else if (type === 'haxball') {
+                // código de sala del Haxball (empieza por "A" para no chocar con las salas normales)
+                const code = `A${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+                run(async () => { await createGame('haxball', { code, name: `Partido de ${me.name}`.slice(0, 40), result: '' }); });
+              }
               else run(() => createGame(type, type === 'c4' ? { board: '.'.repeat(42), turn: 0, last: -1 } : { fen: START_FEN, history: [], last: null }));
             }}>
             <div className="game-option-icon">{g.icon}</div>
