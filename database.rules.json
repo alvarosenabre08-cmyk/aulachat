@@ -36,6 +36,30 @@
         ".read": "auth != null",
         ".write": "auth != null"
       }
+    },
+    "clicker": {
+      "$room": {
+        "$key": {
+          "lb": {
+            ".read": "auth != null",
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid",
+              ".validate": "newData.hasChildren(['n', 't']) && newData.child('t').isNumber()"
+            }
+          },
+          "save": {
+            "$uid": {
+              ".read": "auth != null && auth.uid === $uid",
+              ".write": "auth != null && auth.uid === $uid"
+            }
+          },
+          "ev": {
+            ".read": "auth != null",
+            ".write": "auth != null",
+            ".validate": "newData.hasChildren(['type', 'start'])"
+          }
+        }
+      }
     }
   }
 }

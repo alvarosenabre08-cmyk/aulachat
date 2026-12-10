@@ -21,6 +21,7 @@ import { useStatuses } from '../lib/status';
 
 const BattleView = lazyRetry(() => import('../games/pokemon/BattleView'));
 const GameView = lazyRetry(() => import('../games/GameView'));
+const Clicker = lazyRetry(() => import('../games/clicker/Clicker'));
 
 export default function RoomView({ room: initialRoom, keyHash, user, profile, state, quiet, sound, onSettings, openDm, onLeave, onForget }) {
   const roomId = initialRoom.id;
@@ -56,6 +57,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
   const [search, setSearch] = useState('');
   const [battleOpen, setBattleOpen] = useState(null);
   const [gameOpen, setGameOpen] = useState(null);
+  const [clickerOpen, setClickerOpen] = useState(false);
   const [pins, setPins] = useState([]);
   const [pinIdx, setPinIdx] = useState(0);
   const [unseen, setUnseen] = useState(0);
@@ -374,6 +376,7 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
           {activeChannel && manageChannels && (
             <button className="icon-btn" onClick={() => setEditingChannel(activeChannel)} title="Editar canal">⚙</button>
           )}
+          <button className="icon-btn ck-open" onClick={() => setClickerOpen(true)} title="Clicker de la sala">📚 Clicker</button>
           <button className="icon-btn" onClick={() => setPinned(true)} title="Mensajes fijados">📌{pins.length > 0 && <small> {pins.length}</small>}</button>
           <input className="chat-search" placeholder="Buscar" value={search} onChange={(e) => setSearch(e.target.value)} />
           <button className="icon-btn" onClick={() => setPanel(panel === 'members' ? null : 'members')} title="Miembros">
@@ -474,6 +477,27 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
         <ErrorBoundary inline onReset={() => setGameOpen(null)}><Suspense fallback={null}>
           <GameView base={base} gid={gameOpen} uid={user.uid} profile={profile} onClose={() => setGameOpen(null)} />
         </Suspense></ErrorBoundary>
+      )}
+      {clickerOpen && (
+        <ErrorBoundary inline onReset={() => setClickerOpen(false)}>
+          <div className="overlay pk-overlay" onMouseDown={(e) => e.target === e.currentTarget && setClickerOpen(false)}>
+            <div className="pk-window game-window gw-clicker">
+              <header className="pk-head">
+                <b>📚 Clicker de {room.name}</b>
+                <span className="spacer" />
+                <button className="icon-btn" onClick={() => setClickerOpen(false)} title="Cerrar">✕</button>
+              </header>
+              <Suspense fallback={<div className="pk-center muted">Cargando…</div>}>
+                <Clicker roomId={roomId} keyHash={keyHash} uid={user.uid} name={profile.name || 'Alguien'}
+                  canLaunch={isOwner || !!myPerms.admin}
+                  announce={(text) => addDoc(collection(db, ...base, 'channels', active, 'messages'), {
+                    uid: user.uid, name: (profile.name || 'Alguien').slice(0, 24), color: profile.color || '#4f7cff', text: text.slice(0, 1000), createdAt: serverTimestamp(),
+                  }).then(() => bumpActivity(active)).catch(() => {})}
+                  onClose={() => setClickerOpen(false)} />
+              </Suspense>
+            </div>
+          </div>
+        </ErrorBoundary>
       )}
       {pinned && <PinnedPanel ctx={ctx} channel={active} channelLabel={label} onClose={() => setPinned(false)} onJump={jumpTo} />}
       {profileUid && (
