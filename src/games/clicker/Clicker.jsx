@@ -24,8 +24,9 @@ function activeEvent(roomId, adminEv, now) {
   for (const slot of [Math.floor(now / SLOT_MS), Math.floor(now / SLOT_MS) - 1]) {
     const h = hash(`${roomId}:${slot}`);
     if (h % 3 === 0) continue; // 2 de cada 3 franjas tienen evento
-    const type = ['click8', 'prod2', 'lluvia'][h % 3 === 1 ? (h >> 3) % 3 : (h >> 5) % 3];
-    const start = slot * SLOT_MS + ((h >> 8) % 10) * 60000;
+    const type = ['click8', 'prod2', 'lluvia'][(h >>> 4) % 3];
+    if (!EVENTS[type]) continue;
+    const start = slot * SLOT_MS + ((h >>> 8) % 10) * 60000;
     const end = start + EVENTS[type].ms;
     if (now >= start && now < end) return { type, start, end, key: `${type}-${start}`, auto: true };
   }
@@ -77,7 +78,7 @@ export default function Clicker({ roomId, keyHash, uid, name, canLaunch, announc
 
   /* ---------- cálculos ---------- */
   const now = Date.now();
-  const ev = activeEvent(roomId, adminEv, now);
+  const ev = activeEvent(roomId, adminEv, now) || null;
   const inEv = ev && joined[ev.key];
   const st = g.current;
   const has = (id) => st.u.includes(id);
