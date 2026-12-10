@@ -588,7 +588,6 @@ export default function RoomView({ room: initialRoom, keyHash, user, profile, st
               </header>
               <Suspense fallback={<div className="pk-center muted">Cargando…</div>}>
                 <Clicker roomId={roomId} keyHash={keyHash} uid={user.uid} name={profile.name || 'Alguien'}
-                  canLaunch={isOwner || !!myPerms.admin}
                   onClose={() => setClickerOpen(false)} />
               </Suspense>
             </div>

@@ -12,18 +12,15 @@ import {
    Realtime Database:
      clicker/{sala}/{clave}/save/{uid} → tu partida (solo tú la lees)
      clicker/{sala}/{clave}/lb/{uid}   → clasificación (lo ve toda la sala)
-     clicker/{sala}/{clave}/ev         → evento lanzado por un admin */
+ */
 
 const MAX_CPS = 15; // tope anti-autoclicker
 const SAVE_MS = 15000;
 const SLOT_MS = 15 * 60 * 1000;
 const hash = (str) => { let h = 2166136261; for (const ch of str) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 
-// Evento de la sala activo: el lanzado por un admin o el automático de la franja actual
-function activeEvent(roomId, adminEv, now) {
-  if (adminEv && EVENTS[adminEv.type] && now >= adminEv.start && now < adminEv.start + EVENTS[adminEv.type].ms) {
-    return { ...adminEv, key: `${adminEv.type}-${adminEv.start}`, end: adminEv.start + EVENTS[adminEv.type].ms };
-  }
+// Evento sorpresa activo: sale solo, al azar (igual para toda la sala, sin escribir nada en la base de datos)
+function activeEvent(roomId, now) {
   for (const slot of [Math.floor(now / SLOT_MS), Math.floor(now / SLOT_MS) - 1]) {
     const h = hash(`${roomId}:${slot}`);
     if (h % 3 === 0) continue;
@@ -35,12 +32,24 @@ function activeEvent(roomId, adminEv, now) {
   return null;
 }
 
+// Siguiente evento automático (para enseñar cuánto falta)
+function nextEvent(roomId, now) {
+  const first = Math.floor(now / SLOT_MS);
+  for (let slot = first; slot < first + 12; slot++) {
+    const h = hash(`${roomId}:${slot}`);
+    if (h % 3 === 0) continue;
+    const start = slot * SLOT_MS + ((h >>> 8) % 10) * 60000;
+    if (start > now) return { type: ['click8', 'prod2', 'lluvia'][(h >>> 4) % 3], start };
+  }
+  return null;
+}
+
 const TABS = [
   ['juego', '🏗️', 'Tienda'], ['mejoras', '⬆️', 'Mejoras'], ['logros', '🏆', 'Logros'], ['stats', '📊', 'Estadísticas'],
   ['ascension', '🎓', 'Ascensión'], ['renacer', '🌅', 'Renacimiento'], ['desafios', '⚔️', 'Desafíos'], ['ranking', '🥇', 'Ranking'], ['opciones', '⚙️', 'Opciones'],
 ];
 
-export default function Clicker({ roomId, keyHash, uid, name, canLaunch }) {
+export default function Clicker({ roomId, keyHash, uid, name }) {
   const base = `clicker/${roomId}/${keyHash}`;
   const S = useRef(E.newState());
   const C = useRef(null);
@@ -48,7 +57,6 @@ export default function Clicker({ roomId, keyHash, uid, name, canLaunch }) {
   const [, setFrame] = useState(0);
   const [tab, setTab] = useState('juego');
   const [board, setBoard] = useState([]);
-  const [adminEv, setAdminEv] = useState(null);
   const [joined, setJoined] = useState(() => { try { return JSON.parse(localStorage.getItem('aulachat.clicker.joined') || '{}'); } catch { return {}; } });
   const [floats, setFloats] = useState([]);
   const [parts, setParts] = useState([]);
@@ -70,7 +78,7 @@ export default function Clicker({ roomId, keyHash, uid, name, canLaunch }) {
 
   const s = S.current;
   const now = Date.now();
-  const ev = activeEvent(roomId, adminEv, now);
+  const ev = activeEvent(roomId, now);
   const inEv = !!(ev && joined[ev.key]) && s.challenge?.id !== 'ch8';
   const envRef = useRef({});
   envRef.current = { roomEvent: inEv ? ev.type : null, combo: combo.current.v, now };
@@ -135,8 +143,7 @@ export default function Clicker({ roomId, keyHash, uid, name, canLaunch }) {
   useEffect(() => {
     if (!rtdb) return undefined;
     const off1 = onValue(rref(rtdb, `${base}/lb`), (snap) => setBoard(Object.entries(snap.val() || {}).map(([id, x]) => ({ id, ...x }))), () => {});
-    const off2 = onValue(rref(rtdb, `${base}/ev`), (snap) => setAdminEv(snap.val()), () => {});
-    return () => { off1(); off2(); };
+    return () => { off1(); };
   }, [base]);
 
   /* ---------- bucle principal ---------- */
@@ -177,7 +184,7 @@ export default function Clicker({ roomId, keyHash, uid, name, canLaunch }) {
   }, [loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // recalcular cuando cambian los eventos de la sala
-  useEffect(() => { recalc(); }, [adminEv, joined, ev?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { recalc(); }, [joined, ev?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!loaded) return undefined;
@@ -228,7 +235,6 @@ export default function Clicker({ roomId, keyHash, uid, name, canLaunch }) {
     try { localStorage.setItem('aulachat.clicker.joined', JSON.stringify(next)); } catch { /* nada */ }
     act((st) => { st.eventsJoined += 1; });
   }
-  const launch = (type) => rset(rref(rtdb, `${base}/ev`), { type, start: Date.now(), by: name.slice(0, 24) }).catch(() => {});
 
   useEffect(() => {
     if (!(inEv && ev.type === 'lluvia')) { setDrops([]); return undefined; }
@@ -385,7 +391,7 @@ export default function Clicker({ roomId, keyHash, uid, name, canLaunch }) {
               <div className={`ck-event ${inEv ? 'on' : ''}`} style={{ '--ec': EVENTS[ev.type].color }}>
                 <div>
                   <b>{EVENTS[ev.type].name}</b> · {EVENTS[ev.type].desc}
-                  <div className="ck-event-time">Quedan {Math.max(0, Math.ceil((ev.end - now) / 1000))} s{ev.by ? ` · lanzado por ${ev.by}` : ''}</div>
+                  <div className="ck-event-time">Quedan {Math.max(0, Math.ceil((ev.end - now) / 1000))} s</div>
                 </div>
                 {s.challenge?.id === 'ch8' ? <span className="muted">🌑 Desafío</span> : inEv ? <span className="ck-joined">✅ Dentro</span> : <button className="btn small" onClick={join}>¡Me apunto!</button>}
               </div>
@@ -405,12 +411,10 @@ export default function Clicker({ roomId, keyHash, uid, name, canLaunch }) {
             </div>
             {drops.map((d) => <button key={d.id} className="ck-drop" style={{ left: `${d.x}%` }} onPointerDown={(e) => catchDrop(d, e)}>📝</button>)}
             {golden && <button className="ck-golden" style={{ left: `${golden.x}%`, top: `${golden.y}%` }} onPointerDown={catchGolden}>⭐</button>}
-            {canLaunch && (
-              <div className="ck-admin">
-                <span className="muted">Lanzar evento a la sala:</span>
-                {Object.entries(EVENTS).map(([k, x]) => <button key={k} className="btn small ghost" disabled={!!ev} onClick={() => launch(k)}>{x.name}</button>)}
-              </div>
-            )}
+            {!ev && (() => {
+              const nx = nextEvent(roomId, now);
+              return nx ? <div className="ck-admin muted">🎲 Próximo evento sorpresa en {fmtTime(nx.start - now)}</div> : null;
+            })()}
           </section>
 
           {/* tienda de edificios */}
