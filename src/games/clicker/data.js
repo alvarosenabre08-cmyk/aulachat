@@ -179,8 +179,8 @@ export const HEAVEN = [
   { id: 'eco1', branch: 'economía', name: 'Herencia', icon: '💰', cost: 3, x: 1, y: 1, req: ['pot1'], desc: 'Empiezas cada ascensión con 1.000 puntos y 10 Apuntes' },
   { id: 'eco2', branch: 'economía', name: 'Descuento de matrícula', icon: '🏷️', cost: 15, x: 0, y: 2, req: ['eco1'], desc: 'Los edificios cuestan un 5% menos' },
   { id: 'eco3', branch: 'economía', name: 'Becas', icon: '🎫', cost: 60, x: 1, y: 2, req: ['eco1'], desc: 'Las mejoras cuestan un 10% menos' },
-  { id: 'eco4', branch: 'economía', name: 'Soñar con apuntes', icon: '💤', cost: 40, x: 2, y: 2, req: ['eco1'], desc: 'Con el juego cerrado ganas un 25% más' },
-  { id: 'eco5', branch: 'economía', name: 'Sonambulismo', icon: '🌜', cost: 600, x: 2, y: 3, req: ['eco4'], desc: 'Con el juego cerrado ganas un 50% más (total +75%)' },
+  { id: 'eco4', branch: 'economía', name: 'Soñar con apuntes', icon: '💤', cost: 40, x: 2, y: 2, req: ['eco1'], desc: 'Con el juego cerrado ganas el 37,5% de tu producción (en vez del 25%)' },
+  { id: 'eco5', branch: 'economía', name: 'Sonambulismo', icon: '🌜', cost: 600, x: 2, y: 3, req: ['eco4'], desc: 'Con el juego cerrado ganas el 50% de tu producción (el máximo)' },
   { id: 'eco6', branch: 'economía', name: 'Capital inicial', icon: '🏦', cost: 1500, x: 0, y: 3, req: ['eco2', 'eco3'], desc: 'Empiezas cada ascensión con 1 millón de puntos' },
   // edificios
   { id: 'bld1', branch: 'edificios', name: 'Sinergias', icon: '🔗', cost: 30, x: 6, y: 1, req: ['pot1'], desc: 'Desbloquea las primeras 8 mejoras de sinergia entre edificios' },

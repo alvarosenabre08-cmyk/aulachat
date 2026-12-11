@@ -509,11 +509,11 @@ export default function Clicker({ roomId, keyHash, uid, name }) {
         <div className="ck-modal-bg" onMouseDown={(e) => e.target === e.currentTarget && setWelcome(null)}>
           <div className="ck-modal">
             <h2>👋 ¡Bienvenido de vuelta!</h2>
-            <p>Has estado fuera <b>{fmtTime(welcome.ms)}</b>. Mientras tanto tus edificios han seguido trabajando:</p>
+            <p>Has estado fuera <b>{fmtTime(welcome.ms)}</b>. Mientras tanto tus edificios han seguido trabajando, a medio gas:</p>
             <div className="ck-welcome-big">+{fmt(welcome.gained)} puntos</div>
-            <div className="ck-kv"><span>Producción media</span><b>{fmt(welcome.avg)}/s</b></div>
-            <div className="ck-kv"><span>Bonificación con el juego cerrado</span><b>×{fmt(welcome.mult, 2)}</b></div>
-            <p className="hint">Los bonus temporales (estrella dorada, eventos) no cuentan con el juego cerrado.</p>
+            <div className="ck-kv"><span>Producción con el juego cerrado</span><b>{fmt(welcome.avg)}/s</b></div>
+            <div className="ck-kv"><span>Porcentaje de tu producción</span><b>{Math.round(welcome.mult * 1000) / 10}%</b></div>
+            <p className="hint">Con el juego abierto produces el 100%, y además puedes hacer click, pillar estrellas doradas y unirte a eventos. Puedes subir el porcentaje con «Soñar con apuntes» y «Sonambulismo» en el árbol de ascensión.</p>
             <div className="row-end"><button className="btn" onClick={() => setWelcome(null)}>¡A estudiar!</button></div>
           </div>
         </div>

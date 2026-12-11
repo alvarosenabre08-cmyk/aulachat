@@ -194,7 +194,8 @@ export function compute(s, env = {}) {
   let dropMult = 1;
   for (const u of UPGRADES) if (u.kind === 'special' && u.dropMult && owned.has(u.id)) dropMult *= u.dropMult;
 
-  const offlineMult = 1 + (treeHas(s, 'eco4') ? 0.25 : 0) + (treeHas(s, 'eco5') ? 0.5 : 0);
+  // con el juego cerrado: 25% de la producción (37,5% y 50% con el árbol), para que jugar compense más que cerrarlo
+  const offlineMult = 0.25 + (treeHas(s, 'eco4') ? 0.125 : 0) + (treeHas(s, 'eco5') ? 0.125 : 0);
   const prestigeGain = (rtHas(s, 'rt3') ? 1.5 : 1) * doneRewards(s, 'rPrestige');
 
   return {
