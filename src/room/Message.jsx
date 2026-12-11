@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { collection, deleteDoc, deleteField, doc, FieldPath, getDocs, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Avatar } from '../ui';
@@ -11,7 +11,7 @@ import { isFav, toggleFav, useFavorites } from '../lib/favorites';
 import { PollView } from './Poll';
 import { BattleCard } from '../games/BattleCard';
 import { GameCard } from '../games/GameCard';
-import { OpenFrontCard } from '../games/OpenFront';
+import { OpenFrontCard, useOpenFrontEnded } from '../games/OpenFront';
 
 function FavWrap({ type, item, children }) {
   const favs = useFavorites();
@@ -47,7 +47,11 @@ export default function Message({ m, grouped, ctx, channel, colPath, inThread, o
   const author = ctx.members[m.uid];
   const color = ctx.colorOf(m.uid, m.color);
   const topRole = ctx.rolesOf(m.uid)[0];
-
+  // Partida de OpenFront terminada: el mensaje desaparece y quien la publicó lo borra
+  const ofEnded = useOpenFrontEnded(m.game?.type === 'openfront' ? m.game.url : null);
+  useEffect(() => {
+    if (ofEnded && mine) deleteDoc(ref).then(() => onRemoved?.(m)).catch(() => {});
+  }, [ofEnded]);
   async function toggleReaction(emoji) {
     const has = m.reactions?.[emoji]?.[ctx.user.uid];
     try { await updateDoc(ref, new FieldPath('reactions', emoji, ctx.user.uid), has ? deleteField() : true); }
@@ -92,7 +96,7 @@ export default function Message({ m, grouped, ctx, channel, colPath, inThread, o
   const stickerSrc = sticker ? (sticker.data || sticker.url) : null;
   const mentioned = !mine && mentionsMe(m.text, ctx.profile.name);
   const openProfile = () => onOpenProfile(m.uid);
-
+  if (ofEnded) return null;
   return (
     <div id={`msg-${m.id}`} className={`msg ${grouped ? 'grouped' : ''} ${mentioned ? 'mentioned' : ''} ${highlighted ? 'flash' : ''}`}>
       {m.reply && (
