@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 /* OpenFront: se juega en nuestro propio servidor (copia de OpenFront en Render).
    AulaChat publica una tarjeta con el enlace de la partida privada
