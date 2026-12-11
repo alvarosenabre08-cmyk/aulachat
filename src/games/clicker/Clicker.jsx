@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { get, onValue, ref as rref, serverTimestamp, set as rset } from 'firebase/database';
+import { get, onValue, ref as rref, runTransaction, serverTimestamp, set as rset } from 'firebase/database';
 import { rtdb } from '../../firebase';
 import { ACHIEVEMENTS, BUILDINGS, CHALLENGE_BY_ID, EVENTS, RARITY, fmt, fmtTime, setNotation } from './data';
 import * as E from './engine';
@@ -97,13 +97,33 @@ export default function Clicker({ roomId, keyHash, uid, name }) {
   };
   const play = (k) => { if (S.current.opts.sound) sfx[k]?.(); };
 
-  /* ---------- guardar ---------- */
+  /* ---------- guardar ----------
+     Con una transacción: si en la nube hay una partida más avanzada (por ejemplo, de otra pestaña
+     o del móvil), no se pisa: se carga esa. Así una copia vieja nunca borra el progreso. */
+  const adopt = (raw) => {
+    const st = E.loadState(raw);
+    st.epoch = Number(raw.e) || 0;
+    E.applyOffline(st);
+    S.current = st;
+    recalc();
+    rerender();
+    toast({ icon: '🔄', title: 'Partida actualizada', text: 'Había una partida más avanzada guardada (¿tienes el Clicker abierto en otro sitio?). Se ha cargado esa.', ms: 6000 });
+  };
   const save = () => {
     if (!rtdb || !ok.current) return;
     const st = S.current;
     st.savedAt = Date.now();
+    const payload = { v: E.SAVE_VERSION, t: st.allTotal, e: st.epoch || 0, st: E.serialize(st) };
+    runTransaction(rref(rtdb, `${base}/save/${uid}`), (cur) => (E.remoteIsNewer(cur, st) ? undefined : payload), { applyLocally: false })
+      .then((res) => {
+        if (!res.committed) { const raw = res.snapshot.val(); if (raw && E.remoteIsNewer(raw, S.current)) adopt(raw); return; }
+        writeLb();
+      })
+      .catch(() => {});
+  };
+  const writeLb = () => {
+    const st = S.current;
     const cc = C.current || recalc();
-    rset(rref(rtdb, `${base}/save/${uid}`), { v: E.SAVE_VERSION, t: st.allTotal, st: E.serialize(st) }).catch(() => {});
     rset(rref(rtdb, `${base}/lb/${uid}`), {
       n: name.slice(0, 24), t: Math.floor(st.allTotal), r: Math.round(cc.ppsNoTemp * 10) / 10, at: serverTimestamp(),
       a: Object.keys(st.ach).length, sh: st.showcase.slice(0, 3), p: st.prestige.level, asc: st.prestige.ascensions,
@@ -128,13 +148,14 @@ export default function Clicker({ roomId, keyHash, uid, name }) {
     if (!rtdb) return;
     get(rref(rtdb, `${base}/save/${uid}`)).then((snap) => {
       const st = E.loadState(snap.val());
+      st.epoch = Number(snap.val()?.e) || 0;
       S.current = st;
       const off = snap.val() ? E.applyOffline(st) : null;
       ok.current = true;
       recalc();
       E.checkAchievements(st, C.current);
       recalc();
-      if (off && off.gained > 0) setWelcome(off);
+      if (off && off.gained > 0 && off.ms >= 60e3) setWelcome(off);
       setLoaded(true);
       save();
     }).catch(() => { ok.current = true; setLoaded(true); });
@@ -290,7 +311,9 @@ export default function Clicker({ roomId, keyHash, uid, name }) {
       act((st, cc) => E.startChallenge(st, cc, arg), { save: 'now' });
       setTab('juego');
     } else if (kind === 'reset') {
+      const epoch = (S.current.epoch || 0) + 1;
       S.current = E.newState();
+      S.current.epoch = epoch;
       recalc(); save(); rerender(); setTab('juego');
     }
   }

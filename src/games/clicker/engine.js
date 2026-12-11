@@ -36,6 +36,7 @@ export function newState(now = Date.now()) {
     stats: { start: now, runStart: now, played: 0, maxPps: 0, maxScore: 0, bought: 0, upBought: 0 },
     opts: { notation: 'words', sound: false, particles: true },
     savedAt: now,
+    epoch: 0, // sube al borrar la partida (para que una copia vieja no pise la nueva)
   };
 }
 
@@ -71,6 +72,15 @@ export function loadState(raw, now = Date.now()) {
   return s;
 }
 export const serialize = (s) => JSON.stringify(s);
+
+/* ¿La partida guardada en la nube (raw) va por delante de la que tengo en memoria?
+   Los puntos totales solo suben, así que sirven de reloj; `e` cambia al borrar la partida. */
+export function remoteIsNewer(raw, s) {
+  if (!raw) return false;
+  const e = Number(raw.e) || 0;
+  if (e !== (s.epoch || 0)) return e > (s.epoch || 0);
+  return (Number(raw.t) || 0) > s.allTotal + 1e-6;
+}
 
 /* ---------- ayudas ---------- */
 const treeHas = (s, id) => s.prestige.tree.includes(id);
@@ -411,7 +421,7 @@ export const dropValue = (c) => Math.max(10, c.ppsNoTemp * 60) * c.dropMult;
 /* ---------- progreso con el juego cerrado ---------- */
 export function applyOffline(s, now = Date.now()) {
   const ms = now - (s.savedAt || now);
-  if (ms < 60e3) return null;
+  if (ms < 2000) return null;
   const c = compute(s, { now: s.savedAt }); // sin eventos ni bonus temporales
   const gained = c.ppsNoTemp * (ms / 1000) * c.offlineMult;
   earn(s, gained);
