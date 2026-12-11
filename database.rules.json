@@ -44,13 +44,14 @@
             ".read": "auth != null",
             "$uid": {
               ".write": "auth != null && auth.uid === $uid",
-              ".validate": "newData.hasChildren(['n', 't']) && newData.child('t').isNumber()"
+              ".validate": "newData.hasChildren(['n', 't']) && newData.child('t').isNumber() && (!data.exists() || !data.child('t').isNumber() || (newData.child('e').isNumber() && newData.child('e').val() > 0 && (!data.child('e').exists() || data.child('e').val() < newData.child('e').val())) || ((((!newData.child('e').exists() || newData.child('e').val() == 0) && (!data.child('e').exists() || data.child('e').val() == 0)) || (newData.child('e').exists() && data.child('e').exists() && newData.child('e').val() == data.child('e').val())) && newData.child('t').val() >= data.child('t').val()))"
             }
           },
           "save": {
             "$uid": {
               ".read": "auth != null && auth.uid === $uid",
-              ".write": "auth != null && auth.uid === $uid"
+              ".write": "auth != null && auth.uid === $uid",
+              ".validate": "newData.child('t').isNumber() && (!data.exists() || !data.child('t').isNumber() || (newData.child('e').isNumber() && newData.child('e').val() > 0 && (!data.child('e').exists() || data.child('e').val() < newData.child('e').val())) || ((((!newData.child('e').exists() || newData.child('e').val() == 0) && (!data.child('e').exists() || data.child('e').val() == 0)) || (newData.child('e').exists() && data.child('e').exists() && newData.child('e').val() == data.child('e').val())) && newData.child('t').val() >= data.child('t').val()))"
             }
           },
           "ev": {

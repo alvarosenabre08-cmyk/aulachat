@@ -125,7 +125,7 @@ export default function Clicker({ roomId, keyHash, uid, name }) {
     const st = S.current;
     const cc = C.current || recalc();
     rset(rref(rtdb, `${base}/lb/${uid}`), {
-      n: name.slice(0, 24), t: Math.floor(st.allTotal), r: Math.round(cc.ppsNoTemp * 10) / 10, at: serverTimestamp(),
+      n: name.slice(0, 24), t: Math.floor(st.allTotal), e: st.epoch || 0, r: Math.round(cc.ppsNoTemp * 10) / 10, at: serverTimestamp(),
       a: Object.keys(st.ach).length, sh: st.showcase.slice(0, 3), p: st.prestige.level, asc: st.prestige.ascensions,
       rb: st.rebirth.count, ch: Object.keys(st.chDone).length,
     }).catch(() => {});
