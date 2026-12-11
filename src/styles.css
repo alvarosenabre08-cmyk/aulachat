@@ -1124,3 +1124,16 @@ label select { display: block; width: 100%; margin-top: 6px; text-transform: non
   .ck-rebirth-cols, .ck-lose-keep { grid-template-columns: 1fr; }
   .ck-page { padding: 12px; }
 }
+
+/* ===================== OpenFront ===================== */
+.of-steps { padding-left: 20px; display: flex; flex-direction: column; gap: 14px; margin: 0 0 10px; }
+.of-steps li > div { margin-top: 6px; }
+.of-steps input { width: 100%; margin-top: 6px; }
+.of-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.of-name code { padding: 3px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); font-weight: 700; }
+.of-card { max-width: 420px; padding: 12px 14px; border-radius: 12px; border: 1px solid #2f7d4f; background: linear-gradient(135deg, rgba(46, 125, 79, .22), var(--bg2)); }
+.of-card-head { display: flex; align-items: center; gap: 10px; }
+.of-globe { font-size: 34px; }
+.btn.of-join { width: 100%; margin-top: 6px; background: #2f9e5b; }
+.btn.of-join:hover { background: #38b56a; }
+.of-tip { margin: 8px 0 0; font-size: 12px; }

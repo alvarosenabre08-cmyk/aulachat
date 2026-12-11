@@ -11,6 +11,7 @@ import { isFav, toggleFav, useFavorites } from '../lib/favorites';
 import { PollView } from './Poll';
 import { BattleCard } from '../games/BattleCard';
 import { GameCard } from '../games/GameCard';
+import { OpenFrontCard } from '../games/OpenFront';
 
 function FavWrap({ type, item, children }) {
   const favs = useFavorites();
@@ -143,7 +144,9 @@ export default function Message({ m, grouped, ctx, channel, colPath, inThread, o
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen loading="lazy" />
           )}
           {m.battle && <BattleCard ctx={ctx} battleId={m.battle.id} />}
-          {m.game && <GameCard ctx={ctx} gameId={m.game.id} />}
+          {m.game && (m.game.type === 'openfront'
+            ? <OpenFrontCard ctx={ctx} game={m.game} hostName={m.name} />
+            : <GameCard ctx={ctx} gameId={m.game.id} />)}
           {m.poll && <PollView m={m} msgRef={ref} ctx={ctx} canClose={mine || manage} />}
           {m.file && <Attachment base={ctx.base} file={m.file} />}
           {m.gif && (

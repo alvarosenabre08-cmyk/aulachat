@@ -4,6 +4,7 @@ import { db } from '../firebase';
 import { Modal } from '../ui';
 import { FORMATS, randomSeed } from './pokemon/formats';
 import { GAMES } from './registry';
+import { OpenFrontSetup } from './OpenFront';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const emptyQ = () => ({ text: '', options: ['', '', '', ''], correct: 0, time: 20 });
@@ -84,6 +85,10 @@ export function GameMenu({ ctx, onClose, post }) {
           <div className="game-option-icon">⚔️</div>
           <div><div className="perm-name">Pokémon Random Battle</div><div className="hint">Combate 1 contra 1 con equipos aleatorios (simulador de Showdown).</div></div>
         </button>
+        <button className="game-option" onClick={() => setView('openfront')}>
+          <div className="game-option-icon">🌍</div>
+          <div><div className="perm-name">OpenFront</div><div className="hint">Conquista el mapa contra tus amigos. Se juega en openfront.io con una partida privada.</div></div>
+        </button>
         {Object.entries(GAMES).map(([type, g]) => (
           <button key={type} className="game-option" disabled={busy}
             onClick={() => {
@@ -114,6 +119,8 @@ export function GameMenu({ ctx, onClose, post }) {
         </div>
       </>
     );
+  } else if (view === 'openfront') {
+    body = <OpenFrontSetup ctx={ctx} busy={busy} onBack={() => setView('list')} onPost={(url) => run(() => post({ game: { type: 'openfront', url } }))} />;
   } else if (view === 'draw') {
     body = (
       <>
@@ -185,7 +192,7 @@ export function GameMenu({ ctx, onClose, post }) {
   }
 
   return (
-    <Modal title={view === 'list' ? '🎮 Juegos' : view === 'quiz' ? '❓ Crear quiz' : view === 'draw' ? '🎨 Dibuja y adivina' : '⚔️ Pokémon Random Battle'} onClose={onClose}>
+    <Modal title={view === 'list' ? '🎮 Juegos' : view === 'quiz' ? '❓ Crear quiz' : view === 'draw' ? '🎨 Dibuja y adivina' : view === 'openfront' ? '🌍 OpenFront' : '⚔️ Pokémon Random Battle'} onClose={onClose}>
       {body}
       {err && <div className="alert">{err}</div>}
     </Modal>
