@@ -24,73 +24,93 @@ export function cleanOpenFrontUrl(raw) {
   } catch { return null; }
 }
 
-async function copy(text) {
-  try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
+// Enlace para entrar con tu nombre de AulaChat (lo lee nuestra copia de OpenFront)
+export function joinUrl(url, name) {
+  const u = new URL(url);
+  if (u.hostname === OPENFRONT_HOST) u.searchParams.set('aulaname', name);
+  return u.toString();
 }
 
-/* Paso del menú 🎮: crear la partida en OpenFront y pegar aquí el enlace */
+/* Paso del menú 🎮: crear la partida en nuestro servidor; la tarjeta se publica sola */
 export function OpenFrontSetup({ ctx, onBack, onPost, busy }) {
+  const [waiting, setWaiting] = useState(false);
+  const [manual, setManual] = useState(false);
   const [url, setUrl] = useState('');
-  const [copied, setCopied] = useState(false);
   const clean = cleanOpenFrontUrl(url);
   const name = ctx.profile.name;
   useEffect(() => { wakeOpenFront(); }, []);
+
+  // OpenFront nos avisa (desde la pestaña que abrimos) cuando la partida está creada
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const onMsg = (e) => {
+      if (e.origin !== `https://${OPENFRONT_HOST}`) return;
+      const id = e.data && e.data.type === 'aulafront-lobby' ? String(e.data.gameId || '') : '';
+      if (!/^[A-Za-z0-9]{6,16}$/.test(id)) return;
+      setWaiting(false);
+      onPost(`${OPENFRONT_HOME}game/${id}`);
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function create() {
+    const u = new URL(OPENFRONT_HOME);
+    u.searchParams.set('aulahost', '1');
+    u.searchParams.set('aulaname', name);
+    // sin "noopener": OpenFront tiene que poder avisarnos de la partida creada
+    const w = window.open(u.toString(), '_blank');
+    if (w) setWaiting(true); else setManual(true);
+  }
+
   return (
     <div className="of-setup">
-      <ol className="of-steps">
-        <li>
-          <b>Copia tu nombre</b> para usarlo en OpenFront (la primera vez; luego OpenFront lo recuerda).
-          <div className="of-name">
-            <code>{name}</code>
-            <button type="button" className="btn small" onClick={async () => setCopied(await copy(name))}>{copied ? '✓ Copiado' : '📋 Copiar'}</button>
+      {!waiting ? (
+        <>
+          <p>Se abrirá OpenFront en otra pestaña con tu nombre (<b>{name}</b>) y una <b>partida privada creada</b>. La tarjeta para que se unan los demás se publica sola en el canal.</p>
+          <button className="btn of-join" disabled={busy} onClick={create}>🌍 Crear partida</button>
+        </>
+      ) : (
+        <div className="of-wait">
+          <div className="of-spinner" />
+          <div>
+            <b>Creando la partida…</b>
+            <div className="hint">Mira la pestaña nueva de OpenFront. Si el servidor estaba dormido, tarda hasta 1 minuto. En cuanto se cree, la tarjeta se publica sola.</div>
           </div>
-        </li>
-        <li>
-          <b>Abre OpenFront</b>, pega tu nombre arriba y pulsa <b>Create Lobby</b> (partida privada).
-          <div><a className="btn small ghost" href={OPENFRONT_HOME} target="_blank" rel="noopener noreferrer">🌍 Abrir OpenFront</a></div>
-          <div className="hint">Si tarda en cargar, espera un minuto: el servidor se estaba despertando.</div>
-        </li>
-        <li>
-          <b>Copia el enlace de la partida</b> (el botón 📋 junto al código, arriba a la derecha) y pégalo aquí:
-          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={`${OPENFRONT_HOME}game/…`} autoFocus />
+        </div>
+      )}
+      <button type="button" className="of-manual-toggle" onClick={() => setManual(!manual)}>{manual ? '▾' : '▸'} ¿No se publica sola? Pega el enlace a mano</button>
+      {manual && (
+        <div className="of-manual">
+          <div className="hint">En OpenFront, copia el enlace con el botón 📋 junto al código (arriba a la derecha) y pégalo aquí:</div>
+          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={`${OPENFRONT_HOME}game/…`} />
           {url && !clean && <div className="alert">Tiene que ser un enlace de {OPENFRONT_HOST}</div>}
-        </li>
-      </ol>
-      <div className="row-end">
-        <button className="btn ghost" onClick={onBack}>Atrás</button>
-        <button className="btn" disabled={busy || !clean} onClick={() => onPost(clean)}>🌍 Publicar partida</button>
-      </div>
+          <div className="row-end"><button className="btn small" disabled={busy || !clean} onClick={() => onPost(clean)}>Publicar partida</button></div>
+        </div>
+      )}
+      <div className="row-end"><button className="btn ghost" onClick={onBack}>Atrás</button></div>
     </div>
   );
 }
 
 /* Tarjeta en el chat */
 export function OpenFrontCard({ ctx, game, hostName }) {
-  const [copied, setCopied] = useState(false);
   useEffect(() => { wakeOpenFront(); }, []);
   const url = cleanOpenFrontUrl(game?.url);
   if (!url) return <div className="game-card muted">Enlace de OpenFront no válido.</div>;
   const name = ctx.profile.name;
-  const join = async () => {
-    setCopied(await copy(name)); // así ya lo tienes para pegarlo si OpenFront te lo pide
-    window.open(url, '_blank', 'noopener,noreferrer');
-  };
+  const own = new URL(url).hostname === OPENFRONT_HOST;
   return (
     <div className="game-card of-card">
       <div className="of-card-head">
         <span className="of-globe">🌍</span>
         <div>
           <b>OpenFront · partida privada</b>
-          <div className="hint">Creada por {hostName || 'alguien'} · servidor de la clase</div>
+          <div className="hint">Creada por {hostName || 'alguien'} · {own ? 'servidor de la clase' : 'openfront.io'}</div>
         </div>
       </div>
-      <div className="of-name">
-        <span className="hint">Tu nombre:</span>
-        <code>{name}</code>
-        <button type="button" className="btn small ghost" onClick={async () => setCopied(await copy(name))}>{copied ? '✓ Copiado' : '📋 Copiar'}</button>
-      </div>
-      <button className="btn of-join" onClick={join}>▶️ Unirse a la partida</button>
-      <p className="hint of-tip">Al unirte se copia tu nombre: si OpenFront no lo tiene todavía, pégalo en la casilla del nombre. Solo hace falta la primera vez.</p>
+      <button className="btn of-join" onClick={() => window.open(joinUrl(url, name), '_blank', 'noopener,noreferrer')}>▶️ Unirse como {name}</button>
+      {own && <p className="hint of-tip">Entras directamente con tu nombre de AulaChat. Si el servidor estaba dormido, la primera vez tarda hasta 1 minuto.</p>}
     </div>
   );
 }
