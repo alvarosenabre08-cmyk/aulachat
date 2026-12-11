@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 
 /* OpenFront: se juega en nuestro propio servidor (copia de OpenFront en Render).
    AulaChat publica una tarjeta con el enlace de la partida privada
@@ -31,86 +31,55 @@ export function joinUrl(url, name) {
   return u.toString();
 }
 
-/* Paso del menú 🎮: crear la partida en nuestro servidor; la tarjeta se publica sola */
-export function OpenFrontSetup({ ctx, onBack, onPost, busy }) {
-  const [waiting, setWaiting] = useState(false);
-  const [manual, setManual] = useState(false);
-  const [url, setUrl] = useState('');
-  const clean = cleanOpenFrontUrl(url);
-  const name = ctx.profile.name;
-  useEffect(() => { wakeOpenFront(); }, []);
-
-  // OpenFront nos avisa (desde la pestaña que abrimos) cuando la partida está creada
-  useEffect(() => {
-    if (!waiting) return undefined;
-    const onMsg = (e) => {
-      if (e.origin !== `https://${OPENFRONT_HOST}`) return;
-      const id = e.data && e.data.type === 'aulafront-lobby' ? String(e.data.gameId || '') : '';
-      if (!/^[A-Za-z0-9]{6,16}$/.test(id)) return;
-      setWaiting(false);
-      onPost(`${OPENFRONT_HOME}game/${id}`);
-    };
-    window.addEventListener('message', onMsg);
-    return () => window.removeEventListener('message', onMsg);
-  }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  function create() {
-    const u = new URL(OPENFRONT_HOME);
-    u.searchParams.set('aulahost', '1');
-    u.searchParams.set('aulaname', name);
-    // sin "noopener": OpenFront tiene que poder avisarnos de la partida creada
-    const w = window.open(u.toString(), '_blank');
-    if (w) setWaiting(true); else setManual(true);
-  }
-
-  return (
-    <div className="of-setup">
-      {!waiting ? (
-        <>
-          <p>Se abrirá OpenFront en otra pestaña con tu nombre (<b>{name}</b>) y una <b>partida privada creada</b>. La tarjeta para que se unan los demás se publica sola en el canal.</p>
-          <button className="btn of-join" disabled={busy} onClick={create}>🌍 Crear partida</button>
-        </>
-      ) : (
-        <div className="of-wait">
-          <div className="of-spinner" />
-          <div>
-            <b>Creando la partida…</b>
-            <div className="hint">Mira la pestaña nueva de OpenFront. Si el servidor estaba dormido, tarda hasta 1 minuto. En cuanto se cree, la tarjeta se publica sola.</div>
-          </div>
-        </div>
-      )}
-      <button type="button" className="of-manual-toggle" onClick={() => setManual(!manual)}>{manual ? '▾' : '▸'} ¿No se publica sola? Pega el enlace a mano</button>
-      {manual && (
-        <div className="of-manual">
-          <div className="hint">En OpenFront, copia el enlace con el botón 📋 junto al código (arriba a la derecha) y pégalo aquí:</div>
-          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={`${OPENFRONT_HOME}game/…`} />
-          {url && !clean && <div className="alert">Tiene que ser un enlace de {OPENFRONT_HOST}</div>}
-          <div className="row-end"><button className="btn small" disabled={busy || !clean} onClick={() => onPost(clean)}>Publicar partida</button></div>
-        </div>
-      )}
-      <div className="row-end"><button className="btn ghost" onClick={onBack}>Atrás</button></div>
-    </div>
-  );
+/* Botón OpenFront del menú 🎮: abre el juego con la partida privada ya creada y tu nombre.
+   Cuando OpenFront nos avisa del código, se publica la tarjeta en el canal.
+   Devuelve false si el navegador ha bloqueado la pestaña nueva. */
+export function startOpenFront({ ctx, post }) {
+  const u = new URL(OPENFRONT_HOME);
+  u.searchParams.set('aulahost', '1');
+  u.searchParams.set('aulaname', ctx.profile.name);
+  // sin "noopener": OpenFront tiene que poder avisarnos de la partida creada
+  const w = window.open(u.toString(), '_blank');
+  if (!w) return false;
+  let done = false;
+  const onMsg = (e) => {
+    if (done || e.origin !== `https://${OPENFRONT_HOST}`) return;
+    const id = e.data && e.data.type === 'aulafront-lobby' ? String(e.data.gameId || '') : '';
+    if (!/^[A-Za-z0-9]{6,16}$/.test(id)) return;
+    done = true;
+    window.removeEventListener('message', onMsg);
+    post({ game: { type: 'openfront', url: `${OPENFRONT_HOME}game/${id}` } }).catch(() => {});
+  };
+  window.addEventListener('message', onMsg);
+  // si en 3 minutos no llega nada (servidor caído, pestaña cerrada…), dejamos de esperar
+  setTimeout(() => window.removeEventListener('message', onMsg), 3 * 60 * 1000);
+  return true;
 }
 
-/* Tarjeta en el chat */
+/* Tarjeta en el chat: solo Unirse y Espectar */
 export function OpenFrontCard({ ctx, game, hostName }) {
   useEffect(() => { wakeOpenFront(); }, []);
   const url = cleanOpenFrontUrl(game?.url);
   if (!url) return <div className="game-card muted">Enlace de OpenFront no válido.</div>;
   const name = ctx.profile.name;
-  const own = new URL(url).hostname === OPENFRONT_HOST;
+  const open = (spectate) => {
+    const u = new URL(joinUrl(url, name));
+    if (spectate) u.searchParams.set('spectate', '');
+    window.open(u.toString().replace('spectate=', 'spectate'), '_blank', 'noopener,noreferrer');
+  };
   return (
     <div className="game-card of-card">
       <div className="of-card-head">
         <span className="of-globe">🌍</span>
         <div>
           <b>OpenFront · partida privada</b>
-          <div className="hint">Creada por {hostName || 'alguien'} · {own ? 'servidor de la clase' : 'openfront.io'}</div>
+          <div className="hint">Creada por {hostName || 'alguien'}</div>
         </div>
       </div>
-      <button className="btn of-join" onClick={() => window.open(joinUrl(url, name), '_blank', 'noopener,noreferrer')}>▶️ Unirse como {name}</button>
-      {own && <p className="hint of-tip">Entras directamente con tu nombre de AulaChat. Si el servidor estaba dormido, la primera vez tarda hasta 1 minuto.</p>}
+      <div className="of-btns">
+        <button className="btn of-join" onClick={() => open(false)}>▶️ Unirse</button>
+        <button className="btn ghost of-spec" onClick={() => open(true)}>👁️ Espectar</button>
+      </div>
     </div>
   );
 }
