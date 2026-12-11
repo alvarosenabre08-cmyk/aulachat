@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AulaChat</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>" />
+    <!-- El simulador de Pokémon (Showdown) usa la variable "global" de Node; en el navegador es window -->
+    <script>window.global = window;</script>
   </head>
   <body>
     <div id="root"></div>
