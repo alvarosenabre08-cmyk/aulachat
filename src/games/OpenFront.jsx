@@ -55,7 +55,31 @@ export function startOpenFront({ ctx, post }) {
   setTimeout(() => window.removeEventListener('message', onMsg), 3 * 60 * 1000);
   return true;
 }
-
+/* ¿Ha terminado la partida? Pregunta a nuestro servidor cada 30 s.
+   Devuelve true solo cuando el servidor dice que ya no existe. */
+export function useOpenFrontEnded(rawUrl) {
+  const [ended, setEnded] = useState(false);
+  useEffect(() => {
+    const url = rawUrl ? cleanOpenFrontUrl(rawUrl) : null;
+    if (!url) return;
+    const u = new URL(url);
+    const id = (u.pathname.match(/\/game\/([A-Za-z0-9]{6,16})/) || [])[1];
+    if (u.hostname !== OPENFRONT_HOST || !id) return;
+    let stop = false;
+    const check = async () => {
+      try {
+        const r = await fetch(`${OPENFRONT_HOME}api/aula/game/${id}`, { cache: 'no-store' });
+        if (!r.ok) return;
+        const j = await r.json();
+        if (!stop && j && j.exists === false) setEnded(true);
+      } catch { /* servidor dormido: probamos luego */ }
+    };
+    check();
+    const iv = setInterval(check, 30 * 1000);
+    return () => { stop = true; clearInterval(iv); };
+  }, [rawUrl]);
+  return ended;
+}
 /* Tarjeta en el chat: solo Unirse y Espectar */
 export function OpenFrontCard({ ctx, game, hostName }) {
   useEffect(() => { wakeOpenFront(); }, []);
