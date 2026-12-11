@@ -1137,3 +1137,9 @@ label select { display: block; width: 100%; margin-top: 6px; text-transform: non
 .btn.of-join { width: 100%; margin-top: 6px; background: #2f9e5b; }
 .btn.of-join:hover { background: #38b56a; }
 .of-tip { margin: 8px 0 0; font-size: 12px; }
+.of-wait { display: flex; align-items: center; gap: 14px; padding: 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+.of-spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--line); border-top-color: #2f9e5b; animation: ofSpin .8s linear infinite; flex-shrink: 0; }
+@keyframes ofSpin { to { transform: rotate(360deg); } }
+.of-manual-toggle { background: none; border: 0; color: var(--muted); font-size: 13px; padding: 10px 0 4px; }
+.of-manual { display: flex; flex-direction: column; gap: 6px; }
+.of-manual input { width: 100%; }
