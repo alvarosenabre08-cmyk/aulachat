@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { parseBattle, STATUS_ES, TYPES_ES } from './format';
-import { formatGen, formatLabel, TYPE_COLORS } from './formats';
+import { formatGen, formatLabel, formatMode, formatSides, halfPositions, teamOf, TYPE_COLORS } from './formats';
 import { loadPending, savePending } from './pending';
 
 /* Combate Random Battle de Pokémon Showdown.
@@ -35,7 +35,7 @@ function Sprite({ spr, alt, back, cls }) {
 // Qué animación toca y cuánto esperar con cada línea del registro (como Showdown)
 function animFor(line) {
   const a = line.split('|');
-  const side = (a[2] || '').slice(0, 2);
+  const side = (a[2] || '').slice(0, 3).replace(/:$/, '');
   const from = line.includes('[from]');
   switch (a[1]) {
     case 'move': return { kind: 'attack', side, ms: 750 };
@@ -83,6 +83,8 @@ export default function BattleView({ base, bid, uid, onClose }) {
   const [mod, setMod] = useState(null); // módulo del motor
   const [version, setVersion] = useState(0);
   const [tera, setTera] = useState(false);
+  const [picks, setPicks] = useState([]); // elección de cada Pokémon en el campo (dobles)
+  const [aiming, setAiming] = useState(null); // ataque esperando objetivo
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState('');
   const [shown, setShown] = useState(-1); // líneas del registro ya "reproducidas" (para animar)
@@ -102,8 +104,10 @@ export default function BattleView({ base, bid, uid, onClose }) {
   useEffect(() => onSnapshot(collection(db, ...base, 'battles', bid, 'steps'),
     (s) => setSteps(Object.fromEntries(s.docs.map((d) => [d.id, d.data()]))), () => {}), [bid]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const started = battle && battle.p2 && ['active', 'done'].includes(battle.status);
-  const mySide = battle ? (battle.p1?.uid === uid ? 'p1' : battle.p2?.uid === uid ? 'p2' : null) : null;
+  const SIDES = battle ? formatSides(battle.format) : ['p1', 'p2'];
+  const mode = battle ? formatMode(battle.format) : 'single';
+  const started = battle && SIDES.every((sd) => battle[sd]) && ['active', 'done'].includes(battle.status);
+  const mySide = battle ? SIDES.find((sd) => battle[sd]?.uid === uid) || null : null;
 
   // cargar el simulador
   useEffect(() => {
@@ -115,9 +119,10 @@ export default function BattleView({ base, bid, uid, onClose }) {
   useEffect(() => {
     if (!mod || !started) return;
     if (!eng.current) {
-      const n1 = battle.p1.name;
-      const n2 = battle.p2.name === n1 ? `${battle.p2.name} (2)` : battle.p2.name;
-      eng.current = new mod.Engine({ format: battle.format, seed: battle.seed, t1: battle.t1, t2: battle.t2, p1name: n1, p2name: n2 });
+      // nombres distintos para el simulador (si dos se llaman igual)
+      const names = [];
+      SIDES.forEach((sd) => { let n = battle[sd].name; let i = 2; while (names.includes(n)) n = `${battle[sd].name} (${i++})`; names.push(n); });
+      eng.current = new mod.Engine({ format: battle.format, seed: battle.seed, teams: SIDES.map((sd, i) => battle[`t${i + 1}`]), names });
       applied.current = 0;
     }
     advance();
@@ -154,6 +159,9 @@ export default function BattleView({ base, bid, uid, onClose }) {
   const myTurn = !!(mySide && need.includes(mySide) && !step[`${mySide}h`]);
   const waitingReveal = !!(mySide && need.includes(mySide) && step[`${mySide}h`] && !step[`${mySide}c`]);
 
+  // turno nuevo: borrar lo que estuviera a medio elegir
+  useEffect(() => { setPicks([]); setAiming(null); }, [k]);
+
   // revelar mi elección cuando el rival ya ha elegido
   useEffect(() => {
     if (!mySide || !e || !need.includes(mySide)) return;
@@ -169,8 +177,8 @@ export default function BattleView({ base, bid, uid, onClose }) {
   // al terminar, apuntar el ganador
   useEffect(() => {
     if (!e?.ended || !mySide || battle?.status !== 'active') return;
-    const w = e.winner === battle.p1.name ? battle.p1.uid : battle.p2.uid;
-    updateDoc(bRef, { status: 'done', winner: w }).catch(() => {});
+    const ws = e.winnerSide();
+    updateDoc(bRef, { status: 'done', winner: ws ? battle[ws].uid : '' }).catch(() => {});
   }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- reproducción animada del registro ---- */
@@ -185,7 +193,7 @@ export default function BattleView({ base, bid, uid, onClose }) {
     if (a.kind) {
       const before = parseBattle(lines.slice(0, shown), mySide);
       const after = parseBattle(lines.slice(0, shown + 1), mySide);
-      const pb = before.sides[a.side]?.active; const pa = after.sides[a.side]?.active;
+      const pb = before.pos[a.side]; const pa = after.pos[a.side];
       let text = '';
       if (pb && pa && (a.kind === 'hit' || a.kind === 'hurt' || a.kind === 'heal')) {
         const d = Math.round(((pa.hp / (pa.maxhp || 1)) - (pb.hp / (pb.maxhp || 1))) * 100);
@@ -207,11 +215,11 @@ export default function BattleView({ base, bid, uid, onClose }) {
     try {
       const salt = randHex();
       const h = await sha(`${choice}|${salt}`);
-      await savePending(uid, bid, { k, choice, salt });
+      await savePending(uid, bid, { k, choice, salt, need });
       const alone = need.length === 1; // si solo elijo yo (p. ej. un cambio forzado), lo mando todo ya
       await setDoc(doc(db, ...base, 'battles', bid, 'steps', String(k)),
         alone ? { [`${mySide}h`]: h, [`${mySide}c`]: choice, [`${mySide}s`]: salt } : { [`${mySide}h`]: h }, { merge: true });
-      setTera(false);
+      setTera(false); setPicks([]); setAiming(null);
     } catch (x) { setErr(x.message); }
     setSending(false);
   }
@@ -223,15 +231,28 @@ export default function BattleView({ base, bid, uid, onClose }) {
 
   /* ---------- pantalla ---------- */
   const bottom = mySide || 'p1';
-  const top = bottom === 'p1' ? 'p2' : 'p1';
+  const myTeam = teamOf(bottom);
+  const halves = battle ? halfPositions(battle.format) : { A: ['p1a'], B: ['p2a'] };
+  const ownPos = halves[myTeam];
+  const foePos = halves[myTeam === 'A' ? 'B' : 'A'];
   const gen = battle ? formatGen(battle.format) : 9;
   const req = mySide && e ? e.req[mySide] : null;
+  const many = mode !== 'single'; // hay que elegir a quién atacar
+  const allNames = battle ? SIDES.filter((sd) => battle[sd]).map((sd) => battle[sd].name) : [];
+  const teamNames = (t) => (battle ? SIDES.filter((sd) => teamOf(sd) === t && battle[sd]).map((sd) => battle[sd].name).join(' y ') : '');
+  const waitingFor = need.filter((sd) => sd !== mySide && !step[`${sd}h`]).map((sd) => battle?.[sd]?.name).filter(Boolean);
 
   let body;
   if (battle === null) body = <div className="pk-center muted">Cargando…</div>;
   else if (battle === false) body = <div className="pk-center muted">Este combate ya no existe.</div>;
-  else if (battle.status === 'open') body = <div className="pk-center">⚔️ Esperando a que alguien acepte el reto de <b>{battle.p1.name}</b>…</div>;
-  else if (battle.status === 'cancelled') body = <div className="pk-center muted">El reto se canceló.</div>;
+  else if (battle.status === 'open') {
+    body = (
+      <div className="pk-center">
+        ⚔️ Esperando jugadores… ({allNames.length}/{SIDES.length})
+        <div className="hint">{allNames.join(', ')}</div>
+      </div>
+    );
+  } else if (battle.status === 'cancelled') body = <div className="pk-center muted">El reto se canceló.</div>;
   else if (!e || !view) body = <div className="pk-center muted">Cargando el simulador de Pokémon Showdown…</div>;
   else {
     const teamIcons = (side) => {
@@ -248,13 +269,16 @@ export default function BattleView({ base, bid, uid, onClose }) {
         </div>
       );
     };
-    const monBox = (side, back) => {
-      const p = view.sides[side].active;
+    const monBox = (position, back, idx) => {
+      const side = position.slice(0, 2);
+      const p = view.pos[position];
       const s = p ? mod.sprite(p.species, back ? 'back' : 'front', gen) : null;
-      const an = anim && anim.side === side ? anim : null;
+      const an = anim && anim.side === position ? anim : null;
       const showSprite = s && (!p.fainted || an?.kind === 'faint');
+      // en dobles los dos Pokémon son del mismo jugador: el equipo se enseña una vez
+      const showTeam = mode !== 'doubles' || position.endsWith('a');
       return (
-        <div className={`pk-mon ${back ? 'bottom' : 'top'}`}>
+        <div key={position} className={`pk-mon ${back ? 'bottom' : 'top'} s${idx}`}>
           <div className="pk-info">
             <div className="pk-name">
               <b>{p?.nick || '—'}</b> {p && <small>Nv. {p.level}</small>}
@@ -262,8 +286,8 @@ export default function BattleView({ base, bid, uid, onClose }) {
             </div>
             <HpBar p={p} exact={side === mySide} />
             <Boosts p={p} />
-            <div className="pk-player">{view.sides[side].name}</div>
-            {teamIcons(side)}
+            {showTeam && <div className="pk-player">{view.sides[side].name}</div>}
+            {showTeam && teamIcons(side)}
           </div>
           <div className={`pk-sprite-box ${back ? 'back' : 'front'}`}>
             <div className="pk-shadow" />
@@ -278,17 +302,79 @@ export default function BattleView({ base, bid, uid, onClose }) {
       );
     };
 
-    const active = req?.active?.[0];
+    /* ---- elecciones: una por cada Pokémon mío en el campo ---- */
+    const nSlots = req ? (req.forceSwitch ? req.forceSwitch.length : req.active?.length || 1) : 0;
+    const fainted = (i) => !!req?.side?.pokemon?.[i]?.condition?.endsWith('fnt');
+    const chosenSwitches = picks.filter((x) => x.startsWith('switch')).map((x) => Number(x.split(' ')[1]) - 1);
+    const benchFor = () => (req?.side?.pokemon || []).map((p, i) => ({ p, i }))
+      .filter(({ p, i }) => i >= nSlots && !p.active && !p.condition.endsWith('fnt') && !chosenSwitches.includes(i));
+    // qué tiene que hacer cada hueco: 'act' (elegir), 'switch' (cambio obligado) o 'pass'
+    const slotKind = (i) => {
+      if (!req) return 'pass';
+      if (req.forceSwitch) return req.forceSwitch[i] ? 'switch' : 'pass';
+      if (fainted(i) || !req.active?.[i] || req.active[i].commanding) return 'pass';
+      return 'act';
+    };
+    // rellenar automáticamente los "pass" y los cambios imposibles
+    let cur = picks.length;
+    const autoPicks = [...picks];
+    while (cur < nSlots) {
+      const kind = slotKind(cur);
+      if (kind === 'pass' || (kind === 'switch' && benchFor().length === 0)) { autoPicks.push('pass'); cur++; continue; }
+      break;
+    }
+    const slot = cur < nSlots ? cur : -1;
+    const active = slot >= 0 ? req?.active?.[slot] : null;
+    const forced = slot >= 0 && slotKind(slot) === 'switch';
+    const teraUsed = autoPicks.some((x) => x.includes('terastallize'));
+    const myPos = mode === 'doubles' ? `${bottom}${'ab'[Math.max(0, slot)]}` : ownPos.find((x) => x.startsWith(bottom)) || `${bottom}a`;
+    const myMonNick = view.pos[myPos]?.nick || '';
+
+    const pickDone = (choice) => {
+      const next = [...autoPicks, choice];
+      setAiming(null);
+      // ¿quedan huecos por elegir?
+      let n = next.length;
+      while (n < nSlots && (slotKind(n) === 'pass')) { next.push('pass'); n++; }
+      if (n >= nSlots) choose(next.join(', '));
+      else setPicks(next);
+    };
+    const undo = () => { setAiming(null); setPicks((ps) => ps.slice(0, -1)); };
+
+    // ¿necesita objetivo este ataque?
+    const NEEDS_TARGET = ['normal', 'any', 'adjacentFoe', 'adjacentAlly', 'adjacentAllyOrSelf'];
+    const myIdx = mode === 'doubles' ? slot : ownPos.findIndex((x) => x.startsWith(bottom));
+    const targetsFor = (target) => {
+      const foes = foePos.map((ps, i) => ({ loc: i + 1, ps, p: view.pos[ps], foe: true }));
+      const allies = ownPos.map((ps, i) => ({ loc: -(i + 1), ps, p: view.pos[ps], self: i === myIdx }));
+      let list = [];
+      if (target === 'adjacentAlly') list = allies.filter((x) => !x.self);
+      else if (target === 'adjacentAllyOrSelf') list = allies;
+      else if (target === 'adjacentFoe') list = foes;
+      else list = [...foes, ...allies.filter((x) => !x.self)];
+      const alive = list.filter((x) => x.p && !x.p.fainted);
+      return alive.length ? alive : list;
+    };
+    const moveChoice = (i) => `move ${i + 1}`;
+    const clickMove = (i, m) => {
+      const t = many ? m.target : '';
+      const extra = tera && active.canTerastallize && !teraUsed ? ' terastallize' : '';
+      if (many && NEEDS_TARGET.includes(t)) {
+        const ts = targetsFor(t);
+        if (ts.length === 1) pickDone(`${moveChoice(i)} ${ts[0].loc}${extra}`);
+        else setAiming({ i, m, extra, targets: ts });
+      } else pickDone(`${moveChoice(i)}${extra}`);
+    };
+
     const canSwitch = req && !active?.trapped && !req.wait;
-    const switches = req?.side?.pokemon.map((p, i) => ({ p, i })).filter(({ p, i }) => i > 0 && !p.active && !p.condition.endsWith('fnt')) || [];
-    const forced = req?.forceSwitch?.[0];
+    const switches = benchFor();
 
     body = (
       <div className="pk-layout">
         <div className="pk-left">
-          <div className={`pk-field weather-${view.weather || 'none'}`}>
-            {monBox(top, false)}
-            {monBox(bottom, true)}
+          <div className={`pk-field weather-${view.weather || 'none'} ${many ? 'dbl' : ''}`}>
+            {foePos.map((ps, i) => monBox(ps, false, i))}
+            {ownPos.map((ps, i) => monBox(ps, true, i))}
             {(view.weather || view.fields.length > 0) && (
               <div className="pk-weather">{[view.weather, ...view.fields].filter(Boolean).join(' · ')}</div>
             )}
@@ -305,55 +391,85 @@ export default function BattleView({ base, bid, uid, onClose }) {
             ) : !mySide ? (
               <div className="pk-msg muted">👀 Estás mirando el combate. Turno {view.turn}.</div>
             ) : waitingReveal || (mySide && !need.includes(mySide)) ? (
-              <div className="pk-msg muted">⏳ Esperando a {view.sides[top].name}…</div>
-            ) : myTurn && req ? (
+              <div className="pk-msg muted">⏳ Esperando a {waitingFor.length ? waitingFor.join(', ') : 'los demás'}…</div>
+            ) : myTurn && req && slot >= 0 ? (
               <>
-                {!forced && active && (
-                  <>
-                    <div className="pk-label">¿Qué debería hacer {view.sides[bottom].active?.nick}?</div>
-                    <div className="pk-moves">
-                      {active.moves.map((m, i) => {
-                        const info = mod.moveInfo(m.id);
-                        return (
-                          <button key={m.id + i} className="pk-move" disabled={m.disabled || sending}
-                            style={{ '--tc': TYPE_COLORS[info.type] || '#888' }}
-                            title={`${TYPES_ES[info.type] || info.type} · ${info.category === 'Status' ? 'Estado' : info.category === 'Physical' ? 'Físico' : 'Especial'}${info.power ? ` · Potencia ${info.power}` : ''} · Precisión ${info.accuracy}\n${info.desc || ''}`}
-                            onClick={() => choose(`move ${i + 1}${tera && active.canTerastallize ? ' terastallize' : ''}`)}>
-                            <b>{info.name}</b>
-                            <small>{TYPES_ES[info.type] || info.type} · {m.pp ?? '—'}/{m.maxpp ?? '—'} PP</small>
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {active.canTerastallize && (
-                      <label className="check pk-tera">
-                        <input type="checkbox" checked={tera} onChange={(ev) => setTera(ev.target.checked)} />
-                        Teracristalizar (tipo {TYPES_ES[active.canTerastallize] || active.canTerastallize})
-                      </label>
-                    )}
-                  </>
+                {nSlots > 1 && (
+                  <div className="pk-label pk-slot">
+                    Pokémon {slot + 1} de {nSlots}
+                    {picks.length > 0 && <button className="btn small ghost" onClick={undo}>↩ Atrás</button>}
+                  </div>
                 )}
-                {(forced || canSwitch) && switches.length > 0 && (
+                {aiming ? (
                   <>
-                    <div className="pk-label">{forced ? '¡Elige al siguiente Pokémon!' : 'Cambiar'}</div>
+                    <div className="pk-label">¿A quién ataca con {mod.moveName(aiming.m.id)}?</div>
                     <div className="pk-switches">
-                      {switches.map(({ p, i }) => {
-                        const sp = p.details.split(', ')[0];
-                        const [hp, max] = p.condition.split(' ')[0].split('/').map(Number);
-                        return (
-                          <button key={i} className="pk-switch" disabled={sending} onClick={() => choose(`switch ${i + 1}`)}
-                            title={`${sp}${p.item ? ` · ${mod.itemName(p.item)}` : ''}${p.ability || p.baseAbility ? ` · ${mod.abilityName(p.ability || p.baseAbility)}` : ''}\n${(p.moves || []).map((x) => mod.moveName(x)).join(', ')}`}>
-                            <img src={mod.icon(sp)} alt={sp} />
-                            <span>{sp}</span>
-                            <small>{max ? Math.round((hp / max) * 100) : 0}%</small>
-                          </button>
-                        );
-                      })}
+                      {aiming.targets.map((tg) => (
+                        <button key={tg.loc} className={`pk-switch ${tg.foe ? 'foe' : 'ally'}`} disabled={sending}
+                          onClick={() => pickDone(`${moveChoice(aiming.i)} ${tg.loc}${aiming.extra}`)}>
+                          {tg.p && <img src={mod.icon(tg.p.species)} alt={tg.p.species} />}
+                          <span>{tg.p?.nick || 'Hueco vacío'}</span>
+                          <small>{tg.foe ? 'Rival' : 'Aliado'}</small>
+                        </button>
+                      ))}
                     </div>
+                    <button className="btn small ghost" onClick={() => setAiming(null)}>Cancelar</button>
+                  </>
+                ) : (
+                  <>
+                    {!forced && active && (
+                      <>
+                        <div className="pk-label">¿Qué debería hacer {myMonNick || 'tu Pokémon'}?</div>
+                        <div className="pk-moves">
+                          {active.moves.map((m, i) => {
+                            const info = mod.moveInfo(m.id);
+                            return (
+                              <button key={m.id + i} className="pk-move" disabled={m.disabled || sending}
+                                style={{ '--tc': TYPE_COLORS[info.type] || '#888' }}
+                                title={`${TYPES_ES[info.type] || info.type} · ${info.category === 'Status' ? 'Estado' : info.category === 'Physical' ? 'Físico' : 'Especial'}${info.power ? ` · Potencia ${info.power}` : ''} · Precisión ${info.accuracy}\n${info.desc || ''}`}
+                                onClick={() => clickMove(i, m)}>
+                                <b>{info.name}</b>
+                                <small>{TYPES_ES[info.type] || info.type} · {m.pp ?? '—'}/{m.maxpp ?? '—'} PP</small>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {active.canTerastallize && !teraUsed && (
+                          <label className="check pk-tera">
+                            <input type="checkbox" checked={tera} onChange={(ev) => setTera(ev.target.checked)} />
+                            Teracristalizar (tipo {TYPES_ES[active.canTerastallize] || active.canTerastallize})
+                          </label>
+                        )}
+                      </>
+                    )}
+                    {(forced || canSwitch) && switches.length > 0 && (
+                      <>
+                        <div className="pk-label">{forced ? '¡Elige al siguiente Pokémon!' : 'Cambiar'}</div>
+                        <div className="pk-switches">
+                          {switches.map(({ p, i }) => {
+                            const sp = p.details.split(', ')[0];
+                            const [hp, max] = p.condition.split(' ')[0].split('/').map(Number);
+                            return (
+                              <button key={i} className="pk-switch" disabled={sending} onClick={() => pickDone(`switch ${i + 1}`)}
+                                title={`${sp}${p.item ? ` · ${mod.itemName(p.item)}` : ''}${p.ability || p.baseAbility ? ` · ${mod.abilityName(p.ability || p.baseAbility)}` : ''}\n${(p.moves || []).map((x) => mod.moveName(x)).join(', ')}`}>
+                                <img src={mod.icon(sp)} alt={sp} />
+                                <span>{sp}</span>
+                                <small>{max ? Math.round((hp / max) * 100) : 0}%</small>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+                    {active?.trapped && !forced && <div className="hint">¡No puedes cambiar de Pokémon!</div>}
                   </>
                 )}
-                {active?.trapped && !forced && <div className="hint">¡No puedes cambiar de Pokémon!</div>}
               </>
+            ) : myTurn && req && slot < 0 ? (
+              <div className="pk-msg muted">
+                Enviando…
+                <button className="btn small ghost" onClick={() => choose(autoPicks.join(', '))}>Enviar</button>
+              </div>
             ) : (
               <div className="pk-msg muted">…</div>
             )}
@@ -375,7 +491,7 @@ export default function BattleView({ base, bid, uid, onClose }) {
       <div className="pk-window">
         <header className="pk-head">
           <b>⚔️ {battle ? formatLabel(battle.format) : 'Combate'}</b>
-          {battle?.p2 && <span className="muted">{battle.p1.name} vs {battle.p2.name}</span>}
+          {started && <span className="muted">{teamNames('A')} vs {teamNames('B')}</span>}
           <span className="spacer" />
           <button className="icon-btn" onClick={onClose} title="Cerrar">✕</button>
         </header>

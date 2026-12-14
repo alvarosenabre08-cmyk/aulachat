@@ -9,6 +9,21 @@ export const FORMATS = [
   { id: 'gen2randombattle', label: 'Random Battle · Gen 2 (Oro/Plata)' },
   { id: 'gen1randombattle', label: 'Random Battle · Gen 1 (Rojo/Azul)' },
 ];
+// Combates dobles (1 contra 1, dos Pokémon a la vez) y 2 contra 2 (4 jugadores)
+export const DOUBLES_FORMATS = [
+  { id: 'gen9randomdoublesbattle', label: 'Combate doble · Gen 9 (Escarlata/Púrpura)' },
+];
+export const MULTI_FORMATS = [
+  { id: 'gen9multirandombattle', label: '2 contra 2 · Gen 9 (Escarlata/Púrpura)' },
+  { id: 'gen8multirandombattle', label: '2 contra 2 · Gen 8 (Espada/Escudo)' },
+];
+export const BATTLE_MODES = [
+  { id: 'single', label: 'Individual (1 contra 1)', formats: FORMATS },
+  { id: 'doubles', label: 'Combate doble (1 contra 1, 2 Pokémon a la vez)', formats: DOUBLES_FORMATS },
+  { id: 'multi', label: '2 contra 2 (4 jugadores, 1 Pokémon cada uno)', formats: MULTI_FORMATS },
+];
+const ALL_FORMATS = [...FORMATS, ...DOUBLES_FORMATS, ...MULTI_FORMATS];
+
 // Modos de ataques: se guardan en el formato como "gen9randombattle@logic"
 export const MOVE_MODES = [
   { id: '', label: 'Todo aleatorio (ataques de Showdown)' },
@@ -16,10 +31,21 @@ export const MOVE_MODES = [
 ];
 export const formatLabel = (id) => {
   const [f, mode] = String(id || '').split('@');
-  const base = FORMATS.find((x) => x.id === f)?.label || f;
+  const base = ALL_FORMATS.find((x) => x.id === f)?.label || f;
   return mode === 'logic' ? `${base} · Ataques lógicos` : base;
 };
-export const formatGen = (id) => Number((id.match(/^gen(\d)/) || [])[1] || 9);
+export const formatGen = (id) => Number((String(id).match(/^gen(\d)/) || [])[1] || 9);
+export const formatMode = (id) => (/multi/.test(String(id)) ? 'multi' : /doubles/.test(String(id)) ? 'doubles' : 'single');
+// Jugadores del combate: p1 y p3 van juntos contra p2 y p4
+export const formatSides = (id) => (formatMode(id) === 'multi' ? ['p1', 'p2', 'p3', 'p4'] : ['p1', 'p2']);
+export const teamOf = (side) => (Number(String(side).slice(1)) % 2 === 1 ? 'A' : 'B');
+// Posiciones en el campo de cada equipo (A abajo / B arriba desde el punto de vista de p1)
+export const halfPositions = (id) => {
+  const m = formatMode(id);
+  if (m === 'multi') return { A: ['p1a', 'p3b'], B: ['p2a', 'p4b'] };
+  if (m === 'doubles') return { A: ['p1a', 'p1b'], B: ['p2a', 'p2b'] };
+  return { A: ['p1a'], B: ['p2a'] };
+};
 
 export const TYPE_COLORS = {
   Normal: '#9fa19f', Fire: '#e62829', Water: '#2980ef', Grass: '#3fa129', Electric: '#fac000', Ice: '#3dcef3',

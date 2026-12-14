@@ -9,7 +9,7 @@ Teams.setGeneratorFactory(TeamGenerators);
 
 export { Dex };
 
-const CHANNEL = { spectator: 0, p1: 1, p2: 2 };
+const CHANNEL = { spectator: 0, p1: 1, p2: 2, p3: 3, p4: 4 };
 
 /* Ataques "lógicos": los mejores ataques de su propio tipo, uno de cobertura
    y, si puede aprenderlo, un movimiento de apoyo conocido. Sin azar: todos los
@@ -67,9 +67,10 @@ function logicalMoves(fmt, set) {
 }
 
 export class Engine {
-  constructor({ format, seed, t1, t2, p1name, p2name }) {
+  // teams: semillas de equipo por jugador; names: nombres por jugador (p1, p2[, p3, p4])
+  constructor({ format, seed, teams, names, t1, t2, p1name, p2name }) {
     this.format = format;
-    this.lines = { 0: [], 1: [], 2: [] };
+    this.lines = { 0: [], 1: [], 2: [], 3: [], 4: [] };
     this.req = {};
     this.applied = 0; // pasos aplicados
     // "gen1randombattle@logic" = Pokémon aleatorios pero con ataques lógicos
@@ -79,16 +80,16 @@ export class Engine {
       if (mode === 'logic') team.forEach((set) => { set.moves = logicalMoves(fmt, set); });
       return Teams.pack(team);
     };
-    const team1 = makeTeam(t1);
-    const team2 = makeTeam(t2);
+    const seeds = teams || [t1, t2];
+    const players = names || [p1name, p2name];
     this.b = new Battle({
       formatid: fmt,
       seed,
       send: (type, data) => {
         if (type === 'update') {
           const text = Array.isArray(data) ? data.join('\n') : data;
-          const ch = extractChannelMessages(text, [0, 1, 2]);
-          for (const c of [0, 1, 2]) this.lines[c].push(...ch[c].filter((l) => !l.startsWith('|t:|')));
+          const ch = extractChannelMessages(text, [0, 1, 2, 3, 4]);
+          for (const c of [0, 1, 2, 3, 4]) this.lines[c].push(...ch[c].filter((l) => !l.startsWith('|t:|')));
         } else if (type === 'sideupdate') {
           const [side, ...rest] = data.split('\n');
           const line = rest.join('\n');
@@ -96,8 +97,8 @@ export class Engine {
         }
       },
     });
-    this.b.setPlayer('p1', { name: p1name, team: team1 });
-    this.b.setPlayer('p2', { name: p2name, team: team2 });
+    this.sideIds = seeds.map((_, i) => `p${i + 1}`);
+    this.sideIds.forEach((id, i) => this.b.setPlayer(id, { name: players[i], team: makeTeam(seeds[i]) }));
     this.b.sendUpdates();
   }
 
@@ -108,10 +109,16 @@ export class Engine {
   // Bandos que tienen que elegir ahora
   needs() {
     if (this.b.ended) return [];
-    return ['p1', 'p2'].filter((s) => {
+    return this.sideIds.filter((s) => {
       const r = this.req[s];
-      return r && !r.wait && !this.b.sides[s === 'p1' ? 0 : 1].isChoiceDone();
+      return r && !r.wait && !this.b.getSide(s).isChoiceDone();
     });
+  }
+
+  // Bando ganador (p1, p2…) a partir del nombre que da el simulador
+  winnerSide() {
+    if (!this.b.ended || !this.b.winner) return '';
+    return this.sideIds.find((s) => this.b.getSide(s).name === this.b.winner) || '';
   }
 
   choose(side, choice) {
@@ -122,7 +129,7 @@ export class Engine {
 
   forfeit(side) {
     if (this.b.ended) return;
-    this.b.add('-message', `${this.b[side].name} se ha rendido.`);
+    this.b.add('-message', `${this.b.getSide(side).name} se ha rendido.`);
     this.b.lose(side);
     this.b.sendUpdates();
   }

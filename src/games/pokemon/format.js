@@ -24,9 +24,10 @@ const CANT_ES = {
 };
 
 const parseIdent = (id = '') => {
-  const m = id.match(/^(p[12])[a-z]?: (.*)$/);
-  return m ? { side: m[1], nick: m[2] } : { side: null, nick: id };
+  const m = id.match(/^(p[1-4])([a-z])?: (.*)$/);
+  return m ? { side: m[1], slot: m[2] || 'a', nick: m[3] } : { side: null, slot: '', nick: id };
 };
+const team = (side) => (Number(String(side).slice(1)) % 2 === 1 ? 'A' : 'B');
 const parseDetails = (d = '') => {
   const parts = d.split(', ');
   const lvl = parts.find((p) => /^L\d+$/.test(p));
@@ -52,20 +53,21 @@ const effectName = (e = '') => {
 
 export function parseBattle(lines, me, tr) {
   TR = tr || ID;
-  const sides = {
-    p1: { name: '', active: null, team: {}, size: 6, conditions: [] },
-    p2: { name: '', active: null, team: {}, size: 6, conditions: [] },
-  };
+  const mkSide = () => ({ name: '', active: null, team: {}, size: 6, conditions: [] });
+  const sides = { p1: mkSide(), p2: mkSide(), p3: mkSide(), p4: mkSide() };
+  const pos = {}; // Pokémon en cada posición del campo: p1a, p1b, p3b…
   const log = [];
   let weather = '';
   let turn = 0;
   let winner = '';
   const fields = [];
 
+  const myTeam = team(me || 'p1');
   const who = (ident) => {
     const { side, nick } = parseIdent(ident);
     if (!side) return nick;
-    return side === me || (!me && side === 'p1') ? nick : `${nick} rival`;
+    if (side === me || (!me && side === 'p1')) return nick;
+    return team(side) === myTeam ? `${nick} aliado` : `${nick} rival`;
   };
   const mon = (ident) => {
     const { side, nick } = parseIdent(ident);
@@ -85,13 +87,14 @@ export function parseBattle(lines, me, tr) {
       case 'teamsize': sides[a[2]].size = Number(a[3]); break;
       case 'turn': turn = Number(a[2]); say(`Turno ${turn}`, 'turn'); break;
       case 'switch': case 'drag': case 'replace': {
-        const { side, nick } = parseIdent(a[2]);
+        const { side, slot, nick } = parseIdent(a[2]);
         const det = parseDetails(a[3]);
         const hp = parseHP(a[4]);
         const prev = sides[side].team[nick] || {};
         const p = { ...prev, nick, ...det, hp: hp.hp, maxhp: hp.maxhp, status: hp.status === 'fnt' ? '' : hp.status, fainted: hp.status === 'fnt', boosts: {}, tera: prev.tera || '' };
         sides[side].team[nick] = p;
-        sides[side].active = p;
+        pos[side + slot] = p;
+        if (slot === 'a' || !sides[side].active) sides[side].active = p;
         if (cmd === 'switch') {
           if (side === me || (!me && side === 'p1')) say(`¡Adelante, ${nick}!`, 'switch');
           else say(`${sides[side].name} saca a ${nick}.`, 'switch');
@@ -157,7 +160,7 @@ export function parseBattle(lines, me, tr) {
       }
       case '-setboost': { const p = mon(a[2]); if (p) p.boosts[a[3]] = Number(a[4]); break; }
       case '-clearboost': case '-clearallboost': case '-clearnegativeboost': {
-        if (cmd === '-clearallboost') Object.values(sides).forEach((s) => { if (s.active) s.active.boosts = {}; });
+        if (cmd === '-clearallboost') Object.values(pos).forEach((p) => { if (p) p.boosts = {}; });
         else { const p = mon(a[2]); if (p) p.boosts = cmd === '-clearboost' ? {} : Object.fromEntries(Object.entries(p.boosts).filter(([, v]) => v > 0)); }
         break;
       }
@@ -207,6 +210,13 @@ export function parseBattle(lines, me, tr) {
       }
       case '-end': if (!kw.includes('[silent]')) say(`${who(a[2])}: fin de ${effectName(a[3])}.`, 'small'); break;
       case '-activate': if (a[3]) say(`${a[2] ? `${who(a[2])}: ` : ''}${effectName(a[3])}.`, 'small'); break;
+      case 'swap': {
+        // Cambio de lugar (Cambio Banda): intercambia las dos posiciones de ese bando
+        const { side, slot } = parseIdent(a[2]);
+        const other = slot === 'a' ? 'b' : 'a';
+        if (side) { const t = pos[side + slot]; pos[side + slot] = pos[side + other]; pos[side + other] = t; }
+        break;
+      }
       case '-hitcount': say(`¡Ha golpeado ${a[3]} veces!`); break;
       case '-ohko': say('¡Es un golpe fulminante!'); break;
       case '-message': say(a[2]); break;
@@ -216,5 +226,5 @@ export function parseBattle(lines, me, tr) {
       default: break;
     }
   }
-  return { sides, log, weather, turn, winner, fields };
+  return { sides, pos, log, weather, turn, winner, fields };
 }
