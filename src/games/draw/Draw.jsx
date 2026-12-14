@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FieldPath, updateDoc } from 'firebase/firestore';
+import { deleteField, FieldPath, updateDoc } from 'firebase/firestore';
 import {
-  limitToLast, onChildAdded, onChildRemoved, push, query as rquery, ref as rref, remove as rremove, set as rset,
+  limitToLast, onChildAdded, onChildRemoved, push, query as rquery, ref as rref, remove as rremove, set as rset, update as rupdate,
 } from 'firebase/database';
 import { rtdb } from '../../firebase';
 import { PlayersBar } from '../GameView';
@@ -15,8 +15,45 @@ import { normalize, WORDS } from './words';
 
 const W = 800;
 const H = 560;
-const COLORS = ['#111111', '#ffffff', '#e5484d', '#f76b15', '#ffd43b', '#46a758', '#12a594', '#0090ff', '#6e56cf', '#d6409f', '#8b5a2b', '#888888'];
-const SIZES = [3, 8, 18, 36];
+// 2 filas de colores: oscuros arriba, claros abajo
+const COLORS = [
+  '#000000', '#555555', '#7a1f1f', '#c0392b', '#e67e22', '#b7950b', '#1e7d32', '#0e6655', '#1a5276', '#1f3a93', '#5b2c6f', '#a3207b', '#6e3b1e', '#8d6e63', '#c68642',
+  '#ffffff', '#aaaaaa', '#ff9a9a', '#ff3b3b', '#ffb347', '#ffe066', '#7bd389', '#48c9b0', '#5dade2', '#3b82f6', '#b39ddb', '#ff77c8', '#d2a679', '#f5deb3', '#ffd6b0',
+];
+const SIZES = [2, 5, 10, 18, 30, 48];
+
+// Cubo de pintura: rellena la zona del mismo color (con algo de margen por los bordes suavizados)
+function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function floodFill(ctx, x0, y0, hex) {
+  const x = Math.max(0, Math.min(W - 1, Math.round(x0)));
+  const y = Math.max(0, Math.min(H - 1, Math.round(y0)));
+  const img = ctx.getImageData(0, 0, W, H);
+  const d = img.data;
+  const [fr, fg, fb] = hexToRgb(hex);
+  const start = (y * W + x) * 4;
+  const tr = d[start]; const tg = d[start + 1]; const tb = d[start + 2];
+  if (tr === fr && tg === fg && tb === fb) return;
+  const TOL = 110;
+  const seen = new Uint8Array(W * H);
+  const stack = [y * W + x];
+  while (stack.length) {
+    const i = stack.pop();
+    if (seen[i]) continue;
+    seen[i] = 1;
+    const o = i * 4;
+    if (Math.abs(d[o] - tr) + Math.abs(d[o + 1] - tg) + Math.abs(d[o + 2] - tb) > TOL) continue;
+    d[o] = fr; d[o + 1] = fg; d[o + 2] = fb; d[o + 3] = 255;
+    const px = i % W;
+    if (px > 0) stack.push(i - 1);
+    if (px < W - 1) stack.push(i + 1);
+    if (i >= W) stack.push(i - W);
+    if (i < W * (H - 1)) stack.push(i + W);
+  }
+  ctx.putImageData(img, 0, 0);
+}
 
 async function sha(text) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -42,8 +79,13 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
   const segs = useRef(new Map()); // key -> segmento
   const mine = useRef(new Set()); // segmentos que he pintado yo en esta sesión
   const cur = useRef(null);
-  const [color, setColor] = useState('#111111');
-  const [size, setSize] = useState(8);
+  const history = useRef([]); // mis trazos de este turno (para deshacer)
+  const raf = useRef(0);
+  const revealedTurn = useRef('');
+  const kickSeen = useRef(0);
+  const [color, setColor] = useState('#000000');
+  const [size, setSize] = useState(10);
+  const [tool, setTool] = useState('pen'); // pen | eraser | fill
   const [chat, setChat] = useState([]);
   const [text, setText] = useState('');
   const [now, setNow] = useState(Date.now());
@@ -56,9 +98,12 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, []);
 
   /* ---------- lienzo ---------- */
+  const getCtx = () => canvasRef.current?.getContext('2d', { willReadFrequently: true });
   function paint(seg) {
-    const ctx = canvasRef.current?.getContext('2d');
-    if (!ctx || !seg?.p || seg.p.length < 2) return;
+    const ctx = getCtx();
+    if (!ctx || !seg) return;
+    if (seg.f) { floodFill(ctx, seg.x, seg.y, seg.c); return; }
+    if (!seg.p || seg.p.length < 2) return;
     ctx.strokeStyle = seg.c; ctx.lineWidth = seg.w; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.beginPath();
     ctx.moveTo(seg.p[0], seg.p[1]);
@@ -67,10 +112,15 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
     ctx.stroke();
   }
   function repaint() {
-    const ctx = canvasRef.current?.getContext('2d');
+    const ctx = getCtx();
     if (!ctx) return;
     ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
     segs.current.forEach(paint);
+  }
+  // si se borran muchos trozos a la vez, repintar solo una vez
+  function repaintSoon() {
+    if (raf.current) return;
+    raf.current = requestAnimationFrame(() => { raf.current = 0; repaint(); });
   }
   useEffect(() => { repaint(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -82,7 +132,7 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
       segs.current.set(s.key, s.val());
       if (!mine.current.has(s.key)) paint(s.val());
     });
-    const off2 = onChildRemoved(r, (s) => { segs.current.delete(s.key); repaint(); });
+    const off2 = onChildRemoved(r, (s) => { segs.current.delete(s.key); repaintSoon(); });
     return () => { off1(); off2(); };
   }, [gid]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -104,6 +154,7 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
     const seg = { c: c.c, w: c.w, p: c.p };
     const key = push(rref(rtdb, `${base}/s`)).key;
     mine.current.add(key);
+    c.stroke.push(key);
     segs.current.set(key, seg);
     rset(rref(rtdb, `${base}/s/${key}`), seg).catch(() => {});
     // el siguiente trozo empieza donde acaba este, para que la línea siga unida
@@ -111,10 +162,23 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
   }
   function down(e) {
     if (!canDraw) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
     const [x, y] = pos(e);
-    cur.current = { c: color, w: size, p: [x, y], t: Date.now() };
-    paint({ c: color, w: size, p: [x, y] });
+    if (tool === 'fill') {
+      const seg = { f: 1, x, y, c: color };
+      const key = push(rref(rtdb, `${base}/s`)).key;
+      mine.current.add(key);
+      segs.current.set(key, seg);
+      history.current.push([key]);
+      paint(seg);
+      rset(rref(rtdb, `${base}/s/${key}`), seg).catch(() => {});
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const c = tool === 'eraser' ? '#ffffff' : color;
+    const stroke = [];
+    history.current.push(stroke);
+    cur.current = { c, w: size, p: [x, y], t: Date.now(), stroke };
+    paint({ c, w: size, p: [x, y] });
   }
   function move(e) {
     const c = cur.current;
@@ -127,7 +191,24 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
     if (Date.now() - c.t > 60 || c.p.length > 80) { c.t = Date.now(); flush(false); }
   }
   function up() { if (cur.current) flush(true); cur.current = null; }
-  const clearAll = () => rtdb && rremove(rref(rtdb, `${base}/s`)).catch(() => {});
+  const clearAll = () => { history.current = []; return rtdb && rremove(rref(rtdb, `${base}/s`)).catch(() => {}); };
+  // Deshacer: quita mi último trazo (o relleno)
+  function undo() {
+    if (!rtdb) return;
+    let keys = history.current.pop();
+    while (keys && keys.length === 0) keys = history.current.pop();
+    if (!keys) return;
+    keys.forEach((k) => segs.current.delete(k));
+    repaint();
+    rupdate(rref(rtdb, `${base}/s`), Object.fromEntries(keys.map((k) => [k, null]))).catch(() => {});
+  }
+  useEffect(() => { history.current = []; }, [turnKey]);
+  useEffect(() => {
+    if (!canDraw) return undefined;
+    const onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); } };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canDraw, gid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- turnos ---------- */
   const others = g.playerIds.filter((p) => p !== st.drawer);
@@ -135,11 +216,16 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
   const timeMs = (st.time || 80) * 1000;
   const left = st.phase === 'drawing' ? Math.max(0, st.startedAt + timeMs - now) : 0;
   const words = useMemo(() => pickWords(`${gid}-${turnKey}`), [gid, turnKey]);
+  // votación para expulsar al pintor de este turno (hace falta más de la mitad de los demás)
+  const kick = st.kick || {};
+  const kickVotes = others.filter((u) => kick[u]).length;
+  const kickNeed = Math.floor(others.length / 2) + 1;
+  const kickOn = st.phase === 'drawing' && kickVotes >= kickNeed;
 
   async function start() {
     const order = shuffle(g.playerIds);
     try {
-      await updateDoc(gref, { status: 'active', state: { ...st, phase: 'choosing', round: 1, turnIdx: 0, order, drawer: order[0], guessed: {}, hash: '', hint: '', word: '', startedAt: 0, choosingAt: Date.now() } });
+      await updateDoc(gref, { status: 'active', state: { ...st, phase: 'choosing', round: 1, turnIdx: 0, order, drawer: order[0], guessed: {}, kick: {}, kicked: false, hash: '', hint: '', word: '', startedAt: 0, choosingAt: Date.now() } });
       clearAll();
     } catch (e) { setErr(e.message); }
   }
@@ -150,18 +236,29 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
     try {
       await updateDoc(gref, {
         'state.phase': 'drawing', 'state.hash': await sha(`${normalize(word)}|${gid}`), 'state.hint': hintFor(word),
-        'state.wordLen': word.length, 'state.startedAt': Date.now(), 'state.guessed': {},
+        'state.wordLen': word.length, 'state.startedAt': Date.now(), 'state.guessed': {}, 'state.kick': {}, 'state.kicked': false,
       });
     } catch (e) { setErr(e.message); }
   }
 
-  async function reveal(word) {
+  async function reveal(word, kicked = false) {
+    if (revealedTurn.current === turnKey) return; // solo una vez por turno
+    revealedTurn.current = turnKey;
     const scores = { ...st.scores };
     const g2 = st.guessed || {};
     Object.entries(g2).forEach(([u, pts]) => { scores[u] = (scores[u] || 0) + pts; });
-    if (st.drawer) scores[st.drawer] = (scores[st.drawer] || 0) + Object.keys(g2).length * 50;
-    try { await updateDoc(gref, { 'state.phase': 'reveal', 'state.word': word, 'state.scores': scores, 'state.revealAt': Date.now() }); }
-    catch (e) { setErr(e.message); }
+    // si le echan por votación, el pintor no se lleva puntos este turno
+    if (st.drawer && !kicked) scores[st.drawer] = (scores[st.drawer] || 0) + Object.keys(g2).length * 50;
+    try { await updateDoc(gref, { 'state.phase': 'reveal', 'state.word': word, 'state.scores': scores, 'state.revealAt': Date.now(), 'state.kicked': kicked }); }
+    catch (e) { revealedTurn.current = ''; setErr(e.message); }
+  }
+
+  async function voteKick() {
+    if (!amPlayer || isDrawer || st.phase !== 'drawing') return;
+    const on = !kick[uid];
+    try { await updateDoc(gref, new FieldPath('state', 'kick', uid), on ? true : deleteField()); } catch (e) { setErr(e.message); return; }
+    const n = kickVotes + (on ? 1 : -1);
+    push(rref(rtdb, `${base}/chat`), { uid, name: me.name, sys: on ? `ha votado expulsar al pintor (${n}/${kickNeed})` : `ha quitado su voto (${n}/${kickNeed})` }).catch(() => {});
   }
 
   async function next() {
@@ -181,7 +278,7 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
       } else {
         await updateDoc(gref, {
           'state.phase': 'choosing', 'state.round': round, 'state.turnIdx': turnIdx, 'state.drawer': st.order[turnIdx],
-          'state.guessed': {}, 'state.hash': '', 'state.hint': '', 'state.word': '', 'state.startedAt': 0, 'state.choosingAt': Date.now(),
+          'state.guessed': {}, 'state.kick': {}, 'state.kicked': false, 'state.hash': '', 'state.hint': '', 'state.word': '', 'state.startedAt': 0, 'state.choosingAt': Date.now(),
         });
         clearAll();
       }
@@ -192,6 +289,7 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
   useEffect(() => {
     if (!isDrawer || st.phase !== 'drawing' || !myWord) return;
     const allGuessed = others.length > 0 && others.every((u) => guessed[u] !== undefined);
+    if (kickOn) { reveal(myWord, true); return; }
     if (left <= 0 || allGuessed) { reveal(myWord); return; }
     const frac = 1 - left / timeMs;
     const letters = [...myWord].map((c, i) => (c === ' ' ? -1 : i)).filter((i) => i >= 0);
@@ -210,6 +308,11 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
     if (st.phase === 'reveal' && now - (st.revealAt || 0) > 5000) next();
     if (st.phase === 'choosing' && st.choosingAt && now - st.choosingAt > 25000) reveal('');
     if (st.phase === 'drawing' && now - (st.startedAt + timeMs) > 8000) reveal('');
+    // si han votado expulsar al pintor y él no responde (se ha ido), lo hace el anfitrión
+    if (kickOn && !isDrawer) {
+      if (!kickSeen.current) kickSeen.current = now;
+      else if (now - kickSeen.current > 3000) reveal('', true);
+    } else kickSeen.current = 0;
   }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- chat / adivinar ---------- */
@@ -251,13 +354,25 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
   if (st.phase === 'end') banner = <span>🏆 ¡Fin de la partida!</span>;
   else if (st.phase === 'choosing') banner = isDrawer ? <span>Elige una palabra para dibujar:</span> : <span><b>{drawerName}</b> está eligiendo palabra…</span>;
   else if (st.phase === 'drawing') banner = isDrawer ? <span>Dibuja: <b className="draw-word">{myWord}</b></span> : <span className="draw-hint">{st.hint.split('').join(' ')} <small>({st.wordLen} letras)</small></span>;
-  else if (st.phase === 'reveal') banner = <span>La palabra era: <b className="draw-word">{st.word || '(nadie la eligió)'}</b></span>;
+  else if (st.phase === 'reveal') {
+    banner = (
+      <span>
+        {st.kicked && <>🚫 <b>{drawerName}</b> ha sido expulsado por votación. </>}
+        La palabra era: <b className="draw-word">{st.word || (st.kicked ? '(secreta)' : '(nadie la eligió)')}</b>
+      </span>
+    );
+  }
 
   return (
     <div className="draw">
       <div className="draw-top">
         <span className="muted">Ronda {st.round || 1}/{st.rounds}</span>
         <div className="draw-banner">{banner}</div>
+        {st.phase === 'drawing' && amPlayer && !isDrawer && others.length > 0 && (
+          <button className={`btn small ${kick[uid] ? '' : 'ghost'}`} onClick={voteKick} title="Si vota más de la mitad, se acaba su turno y no gana puntos">
+            👎 {kick[uid] ? 'Quitar voto' : 'Expulsar pintor'} ({kickVotes}/{kickNeed})
+          </button>
+        )}
         {st.phase === 'drawing' && <span className="quiz-timer small">{Math.ceil(left / 1000)}</span>}
       </div>
       <div className="draw-main">
@@ -266,7 +381,7 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
             extra={(p) => (p.uid === st.drawer && st.phase !== 'end' ? <span title="Dibuja">✏️</span> : guessed[p.uid] !== undefined ? <span title="Ha acertado">✅</span> : null)} />
         </div>
         <div className="draw-canvas-wrap">
-          <canvas ref={canvasRef} width={W} height={H} className={`draw-canvas ${canDraw ? 'can' : ''}`}
+          <canvas ref={canvasRef} width={W} height={H} className={`draw-canvas ${canDraw ? `can ${tool}` : ''}`}
             onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up} />
           {st.phase === 'choosing' && isDrawer && (
             <div className="draw-choose">
@@ -275,12 +390,28 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
           )}
           {canDraw && (
             <div className="draw-tools">
-              {COLORS.map((c) => <button key={c} className={`swatch ${color === c ? 'sel' : ''}`} style={{ background: c }} onClick={() => setColor(c)} title={c === '#ffffff' ? 'Goma' : ''} />)}
+              <div className="draw-current" style={{ background: tool === 'eraser' ? '#ffffff' : color }} title="Color actual" />
+              <div className="draw-palette">
+                {COLORS.map((c) => (
+                  <button key={c} className={`draw-swatch ${color === c && tool !== 'eraser' ? 'sel' : ''}`} style={{ background: c }}
+                    onClick={() => { setColor(c); if (tool === 'eraser') setTool('pen'); }} />
+                ))}
+              </div>
+              <label className="draw-picker" title="Elegir cualquier color">
+                🎨<input type="color" value={color} onChange={(e) => { setColor(e.target.value); if (tool === 'eraser') setTool('pen'); }} />
+              </label>
+              <span className="draw-sep" />
+              <button className={`draw-tool ${tool === 'pen' ? 'sel' : ''}`} onClick={() => setTool('pen')} title="Lápiz">✏️</button>
+              <button className={`draw-tool ${tool === 'eraser' ? 'sel' : ''}`} onClick={() => setTool('eraser')} title="Goma">🧽</button>
+              <button className={`draw-tool ${tool === 'fill' ? 'sel' : ''}`} onClick={() => setTool('fill')} title="Rellenar con color">🪣</button>
               <span className="draw-sep" />
               {SIZES.map((s) => (
-                <button key={s} className={`draw-size ${size === s ? 'sel' : ''}`} onClick={() => setSize(s)}><i style={{ width: Math.min(24, s), height: Math.min(24, s) }} /></button>
+                <button key={s} className={`draw-size ${size === s ? 'sel' : ''}`} onClick={() => { setSize(s); if (tool === 'fill') setTool('pen'); }}>
+                  <i style={{ width: Math.min(26, s), height: Math.min(26, s) }} />
+                </button>
               ))}
               <span className="draw-sep" />
+              <button className="btn small ghost" onClick={undo} title="Deshacer (Ctrl+Z)">↩️ Deshacer</button>
               <button className="btn small ghost" onClick={clearAll}>🗑️ Borrar todo</button>
             </div>
           )}
@@ -289,6 +420,7 @@ export default function Draw({ g, gref, gid, uid, me, setErr }) {
           <div className="draw-chat-list" ref={chatRef}>
             {chat.map((m) => {
               if (m.ok) return <div key={m.k} className="draw-ok">✅ ¡{m.name} ha acertado!</div>;
+              if (m.sys) return <div key={m.k} className="draw-sys">👎 {m.name} {m.sys}</div>;
               // lo que escriben los que ya han acertado solo lo ven los que también lo saben
               if (m.g && guessed[uid] === undefined && !isDrawer && st.phase === 'drawing') return null;
               return <div key={m.k} className={m.g ? 'draw-g' : ''}><b>{m.name}:</b> {m.text}</div>;
