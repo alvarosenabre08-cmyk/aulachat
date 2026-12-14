@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { collection, doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Modal } from '../ui';
-import { FORMATS, randomSeed } from './pokemon/formats';
+import { FORMATS, MOVE_MODES, randomSeed } from './pokemon/formats';
 import { GAMES } from './registry';
 import { startOpenFront } from './OpenFront';
 
@@ -33,13 +33,14 @@ export function GameMenu({ ctx, onClose, post }) {
 
   /* ---- Pokémon ---- */
   const [format, setFormat] = useState(FORMATS[0].id);
+    const [moveMode, setMoveMode] = useState('');
   const createPokemon = () => run(async () => {
     const ref = doc(collection(db, ...ctx.base, 'battles'));
     await setDoc(ref, {
-      format, seed: randomSeed(), t1: randomSeed(), t2: randomSeed(),
+      format: moveMode ? `${format}@${moveMode}` : format, seed: randomSeed(), t1: randomSeed(), t2: randomSeed(),
       p1: me, p2: null, status: 'open', winner: '', forfeit: '', createdAt: serverTimestamp(),
     });
-    await post({ battle: { id: ref.id, format } });
+    await post({ battle: { id: ref.id, format: moveMode ? `${format}@${moveMode}` : format } });
   });
 
   /* ---- Dibuja y adivina ---- */
@@ -115,6 +116,9 @@ export function GameMenu({ ctx, onClose, post }) {
         <p className="hint">El primero que acepte el reto es tu rival. El resto de la sala puede mirar.</p>
         <select className="game-select" value={format} onChange={(e) => setFormat(e.target.value)}>
           {FORMATS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+        </select>
+        <select className="game-select" value={moveMode} onChange={(e) => setMoveMode(e.target.value)}>
+          {MOVE_MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
         </select>
         <div className="row-end">
           <button className="btn ghost" onClick={() => setView('list')}>Atrás</button>
