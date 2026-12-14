@@ -10,12 +10,21 @@ export const FORMATS = [
   { id: 'gen1randombattle', label: 'Random Battle · Gen 1 (Rojo/Azul)' },
 ];
 // Combates dobles (1 contra 1, dos Pokémon a la vez) y 2 contra 2 (4 jugadores)
+// (los de Gen 4-7 no vienen en Showdown: el motor los monta con los equipos de esa generación)
 export const DOUBLES_FORMATS = [
   { id: 'gen9randomdoublesbattle', label: 'Combate doble · Gen 9 (Escarlata/Púrpura)' },
+  { id: 'gen7randomdoubles', label: 'Combate doble · Gen 7 (Sol/Luna)' },
+  { id: 'gen6randomdoubles', label: 'Combate doble · Gen 6 (X/Y)' },
+  { id: 'gen5randomdoubles', label: 'Combate doble · Gen 5 (Negro/Blanco)' },
+  { id: 'gen4randomdoubles', label: 'Combate doble · Gen 4 (Diamante/Perla)' },
 ];
 export const MULTI_FORMATS = [
   { id: 'gen9multirandombattle', label: '2 contra 2 · Gen 9 (Escarlata/Púrpura)' },
   { id: 'gen8multirandombattle', label: '2 contra 2 · Gen 8 (Espada/Escudo)' },
+  { id: 'gen7randommulti', label: '2 contra 2 · Gen 7 (Sol/Luna)' },
+  { id: 'gen6randommulti', label: '2 contra 2 · Gen 6 (X/Y)' },
+  { id: 'gen5randommulti', label: '2 contra 2 · Gen 5 (Negro/Blanco)' },
+  { id: 'gen4randommulti', label: '2 contra 2 · Gen 4 (Diamante/Perla)' },
 ];
 export const BATTLE_MODES = [
   { id: 'single', label: 'Individual (1 contra 1)', formats: FORMATS },

@@ -75,15 +75,28 @@ export class Engine {
     this.applied = 0; // pasos aplicados
     // "gen1randombattle@logic" = Pokémon aleatorios pero con ataques lógicos
     const [fmt, mode] = String(format).split('@');
+    // Gen 4-7 en dobles o 2 contra 2 ("gen7randomdoubles", "gen7randommulti"): Showdown no
+    // los trae, así que usamos los equipos del Random Battle de esa generación y cambiamos
+    // el tipo de combate (en 2 contra 2, 3 Pokémon por jugador).
+    const custom = fmt.match(/^gen(\d)random(doubles|multi)$/);
+    const teamFmt = custom ? `gen${custom[1]}randombattle` : fmt;
+    let battleFormat;
+    if (custom) {
+      const base = Dex.formats.get(teamFmt);
+      battleFormat = Object.assign(Object.create(Object.getPrototypeOf(base)), base, {
+        gameType: custom[2], playerCount: custom[2] === 'multi' ? 4 : 2,
+      });
+    }
     const makeTeam = (t) => {
-      const team = TeamGenerators.getTeamGenerator(fmt, t).getTeam();
+      let team = TeamGenerators.getTeamGenerator(teamFmt, t).getTeam();
+      if (custom && custom[2] === 'multi') team = team.slice(0, 3);
       if (mode === 'logic') team.forEach((set) => { set.moves = logicalMoves(fmt, set); });
       return Teams.pack(team);
     };
     const seeds = teams || [t1, t2];
     const players = names || [p1name, p2name];
     this.b = new Battle({
-      formatid: fmt,
+      ...(battleFormat ? { format: battleFormat } : { formatid: fmt }),
       seed,
       send: (type, data) => {
         if (type === 'update') {
