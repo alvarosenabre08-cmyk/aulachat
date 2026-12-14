@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { collection, doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Modal } from '../ui';
-import { FORMATS, MOVE_MODES, randomSeed } from './pokemon/formats';
+import { BATTLE_MODES, FORMATS, MOVE_MODES, randomSeed } from './pokemon/formats';
 import { GAMES } from './registry';
 import { startOpenFront } from './OpenFront';
 
@@ -32,15 +32,21 @@ export function GameMenu({ ctx, onClose, post }) {
   }
 
   /* ---- Pokémon ---- */
+  const [battleMode, setBattleMode] = useState('single');
   const [format, setFormat] = useState(FORMATS[0].id);
-    const [moveMode, setMoveMode] = useState('');
+  const [moveMode, setMoveMode] = useState('');
+  const modeFormats = BATTLE_MODES.find((m) => m.id === battleMode).formats;
+  const pickMode = (m) => { setBattleMode(m); setFormat(BATTLE_MODES.find((x) => x.id === m).formats[0].id); };
   const createPokemon = () => run(async () => {
     const ref = doc(collection(db, ...ctx.base, 'battles'));
+    const fmt = moveMode ? `${format}@${moveMode}` : format;
+    const four = battleMode === 'multi';
     await setDoc(ref, {
-      format: moveMode ? `${format}@${moveMode}` : format, seed: randomSeed(), t1: randomSeed(), t2: randomSeed(),
+      format: fmt, seed: randomSeed(), t1: randomSeed(), t2: randomSeed(),
+      ...(four ? { t3: randomSeed(), t4: randomSeed(), p3: null, p4: null } : {}),
       p1: me, p2: null, status: 'open', winner: '', forfeit: '', createdAt: serverTimestamp(),
     });
-    await post({ battle: { id: ref.id, format: moveMode ? `${format}@${moveMode}` : format } });
+    await post({ battle: { id: ref.id, format: fmt } });
   });
 
   /* ---- Dibuja y adivina ---- */
@@ -113,9 +119,14 @@ export function GameMenu({ ctx, onClose, post }) {
   } else if (view === 'pokemon') {
     body = (
       <>
-        <p className="hint">El primero que acepte el reto es tu rival. El resto de la sala puede mirar.</p>
+        <p className="hint">{battleMode === 'multi'
+          ? 'Se juega en parejas: tú y otro contra dos más. Cada uno lleva 3 Pokémon y controla 1 en el campo. Empieza cuando estéis los 4.'
+          : 'El primero que acepte el reto es tu rival. El resto de la sala puede mirar.'}</p>
+        <select className="game-select" value={battleMode} onChange={(e) => pickMode(e.target.value)}>
+          {BATTLE_MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+        </select>
         <select className="game-select" value={format} onChange={(e) => setFormat(e.target.value)}>
-          {FORMATS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+          {modeFormats.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
         </select>
         <select className="game-select" value={moveMode} onChange={(e) => setMoveMode(e.target.value)}>
           {MOVE_MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
