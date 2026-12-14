@@ -9,7 +9,16 @@ export const FORMATS = [
   { id: 'gen2randombattle', label: 'Random Battle · Gen 2 (Oro/Plata)' },
   { id: 'gen1randombattle', label: 'Random Battle · Gen 1 (Rojo/Azul)' },
 ];
-export const formatLabel = (id) => FORMATS.find((f) => f.id === id)?.label || id;
+// Modos de ataques: se guardan en el formato como "gen9randombattle@logic"
+export const MOVE_MODES = [
+  { id: '', label: 'Todo aleatorio (ataques de Showdown)' },
+  { id: 'logic', label: 'Pokémon aleatorios, ataques lógicos (de su tipo)' },
+];
+export const formatLabel = (id) => {
+  const [f, mode] = String(id || '').split('@');
+  const base = FORMATS.find((x) => x.id === f)?.label || f;
+  return mode === 'logic' ? `${base} · Ataques lógicos` : base;
+};
 export const formatGen = (id) => Number((id.match(/^gen(\d)/) || [])[1] || 9);
 
 export const TYPE_COLORS = {

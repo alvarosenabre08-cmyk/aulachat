@@ -11,16 +11,78 @@ export { Dex };
 
 const CHANNEL = { spectator: 0, p1: 1, p2: 2 };
 
+/* Ataques "lógicos": los mejores ataques de su propio tipo, uno de cobertura
+   y, si puede aprenderlo, un movimiento de apoyo conocido. Sin azar: todos los
+   navegadores calculan exactamente los mismos ataques. */
+const GOOD_STATUS = ['swordsdance', 'dragondance', 'calmmind', 'nastyplot', 'bulkup', 'quiverdance', 'shellsmash',
+  'amnesia', 'agility', 'recover', 'softboiled', 'roost', 'slackoff', 'synthesis', 'moonlight', 'morningsun',
+  'spore', 'sleeppowder', 'hypnosis', 'sing', 'thunderwave', 'willowisp', 'toxic', 'leechseed', 'stealthrock', 'rest'];
+const BAD_MOVES = new Set(['selfdestruct', 'explosion', 'mistyexplosion', 'memento', 'finalgambit', 'dreameater',
+  'focuspunch', 'lastresort', 'belch', 'synchronoise', 'futuresight', 'doomdesire', 'struggle', 'naturalgift',
+  'fling', 'snore', 'skullbash', 'razorwind', 'skyattack', 'bide', 'rage', 'steelbeam', 'mindblown', 'chloroblast']);
+
+function logicalMoves(fmt, set) {
+  const gen = Number((fmt.match(/^gen(\d)/) || [])[1] || 9);
+  const dex = Dex.mod(`gen${gen}`);
+  const sp = dex.species.get(set.species);
+  let pool;
+  try { pool = [...dex.species.getMovePool(sp.id)]; } catch { return set.moves; }
+  if (!pool.length) return set.moves;
+  const types = sp.types;
+  const attacks = [];
+  for (const id of pool) {
+    const m = dex.moves.get(id);
+    if (!m.exists || m.category === 'Status' || !m.basePower || BAD_MOVES.has(m.id)) continue;
+    if (m.ohko || m.damage || m.id.startsWith('hiddenpower') || m.isZ || m.isMax) continue;
+    const acc = m.accuracy === true ? 100 : m.accuracy;
+    let power = m.basePower * acc / 100;
+    if (m.multihit) power *= Array.isArray(m.multihit) ? 3 : m.multihit;
+    if (m.flags?.charge) power *= 0.5; // tarda un turno en cargar
+    if (m.self?.volatileStatus === 'mustrecharge') power *= 0.75; // tiene que recargar
+    if (m.recoil || m.hasCrashDamage) power *= 0.9;
+    attacks.push({ id: m.id, type: m.type, power });
+  }
+  attacks.sort((a, b) => b.power - a.power || (a.id < b.id ? -1 : 1));
+  const picked = [];
+  const used = new Set();
+  const take = (mv) => { if (mv && !picked.includes(mv.id)) { picked.push(mv.id); used.add(mv.type); } };
+  // 1) el mejor ataque de cada uno de sus tipos
+  for (const t of types) take(attacks.find((a) => a.type === t));
+  // 2) uno de cobertura (de otro tipo)
+  take(attacks.find((a) => !used.has(a.type)));
+  // 3) un movimiento de apoyo que tenga sentido, si lo aprende
+  const support = GOOD_STATUS.find((id) => pool.includes(id) && dex.moves.get(id).exists);
+  if (support && picked.length < 4) picked.push(support);
+  // 4) rellenar con más ataques de su tipo y luego de cobertura
+  for (const a of attacks) {
+    if (picked.length >= 4) break;
+    if (types.includes(a.type) && !picked.includes(a.id)) picked.push(a.id);
+  }
+  for (const a of attacks) {
+    if (picked.length >= 4) break;
+    if (!used.has(a.type)) take(a);
+  }
+  for (const a of attacks) { if (picked.length >= 4) break; take(a); }
+  return picked.length ? picked.slice(0, 4) : set.moves;
+}
+
 export class Engine {
   constructor({ format, seed, t1, t2, p1name, p2name }) {
     this.format = format;
     this.lines = { 0: [], 1: [], 2: [] };
     this.req = {};
     this.applied = 0; // pasos aplicados
-    const team1 = Teams.pack(TeamGenerators.getTeamGenerator(format, t1).getTeam());
-    const team2 = Teams.pack(TeamGenerators.getTeamGenerator(format, t2).getTeam());
+    // "gen1randombattle@logic" = Pokémon aleatorios pero con ataques lógicos
+    const [fmt, mode] = String(format).split('@');
+    const makeTeam = (t) => {
+      const team = TeamGenerators.getTeamGenerator(fmt, t).getTeam();
+      if (mode === 'logic') team.forEach((set) => { set.moves = logicalMoves(fmt, set); });
+      return Teams.pack(team);
+    };
+    const team1 = makeTeam(t1);
+    const team2 = makeTeam(t2);
     this.b = new Battle({
-      formatid: format,
+      formatid: fmt,
       seed,
       send: (type, data) => {
         if (type === 'update') {
