@@ -1202,3 +1202,30 @@ label select { display: block; width: 100%; margin-top: 6px; text-transform: non
   .pk-shadow { width: 130px; height: 30px; }
   .pk-sprite-box.back .pk-shadow { width: 150px; height: 34px; bottom: -8px; }
 }
+
+/* Combates dobles y 2 contra 2: dos Pokémon por lado */
+.pk-field.dbl .pk-mon { flex-direction: column; align-items: center; gap: 2px; }
+.pk-field.dbl .pk-mon.top { top: 4px; flex-direction: column; }
+.pk-field.dbl .pk-mon.top.s0 { right: 3%; }
+.pk-field.dbl .pk-mon.top.s1 { right: 33%; }
+.pk-field.dbl .pk-mon.top .pk-sprite-box { margin-top: 0; }
+.pk-field.dbl .pk-mon.bottom { bottom: 0; flex-direction: column-reverse; }
+.pk-field.dbl .pk-mon.bottom.s0 { left: 2%; }
+.pk-field.dbl .pk-mon.bottom.s1 { left: 34%; }
+.pk-field.dbl .pk-info { transform: scale(.82); transform-origin: center; margin: -10px -16px; }
+.pk-field.dbl .pk-sprite-box { width: 190px; height: 150px; }
+.pk-field.dbl .pk-sprite-box.back { width: 210px; height: 160px; }
+.pk-field.dbl .pk-sprite { max-width: 180px; }
+.pk-field.dbl .pk-shadow { width: 160px; height: 36px; }
+.pk-field.dbl .pk-sprite-box.back .pk-shadow { width: 180px; height: 40px; bottom: -8px; }
+.pk-slot { display: flex; align-items: center; gap: 10px; }
+.pk-switch.foe { border-color: rgba(229, 72, 77, .6); }
+.pk-switch.ally { border-color: rgba(63, 185, 80, .6); }
+@media (max-width: 800px) {
+  .pk-field.dbl .pk-sprite-box { width: 120px; height: 100px; }
+  .pk-field.dbl .pk-sprite-box.back { width: 130px; height: 110px; }
+  .pk-field.dbl .pk-sprite { max-width: 110px; }
+  .pk-field.dbl .pk-mon.top.s1 { right: 38%; }
+  .pk-field.dbl .pk-mon.bottom.s1 { left: 40%; }
+  .pk-field.dbl .pk-info { transform: scale(.7); }
+}
