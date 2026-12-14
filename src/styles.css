@@ -1133,3 +1133,72 @@ label select { display: block; width: 100%; margin-top: 6px; text-transform: non
 .btn.of-join { flex: 1; background: #2f9e5b; }
 .btn.of-spec { flex: 1; }
 .btn.of-join:hover { background: #38b56a; }
+
+/* Escenario épico del combate: atardecer, montañas, arena con perspectiva y plataformas */
+.pk-field {
+  --sky1: #160c2e; --sky2: #4b1d5c; --sky3: #c8436a; --sky4: #ffa451;
+  --sun: rgba(255, 196, 120, .75); --mount: #2a1636; --mount2: #3e1f45;
+  --ground1: #3b2a3f; --ground2: #1b1424; --grid: rgba(255, 170, 110, .16); --rim: rgba(255, 196, 120, .6);
+}
+.pk-field.weather-RainDance, .pk-field.weather-PrimordialSea {
+  --sky1: #0b1220; --sky2: #1c2b45; --sky3: #33496b; --sky4: #5a7394;
+  --sun: rgba(150, 190, 255, .35); --mount: #121c2c; --mount2: #1b2a40;
+  --ground1: #1f2e3d; --ground2: #0f1722; --grid: rgba(140, 190, 255, .16); --rim: rgba(140, 200, 255, .6);
+}
+.pk-field.weather-SunnyDay, .pk-field.weather-DesolateLand {
+  --sky1: #5c1a0a; --sky2: #b33a12; --sky3: #ff7a1f; --sky4: #ffd36b;
+  --sun: rgba(255, 230, 140, .95); --mount: #4a1a0c; --mount2: #6e2a10;
+  --ground1: #5a3218; --ground2: #2b170b; --grid: rgba(255, 210, 120, .2); --rim: rgba(255, 220, 120, .75);
+}
+.pk-field.weather-Sandstorm {
+  --sky1: #3d2a14; --sky2: #7a5a2c; --sky3: #c49a5a; --sky4: #e8c98d;
+  --sun: rgba(255, 225, 160, .45); --mount: #4d3518; --mount2: #6b4c24;
+  --ground1: #6b5130; --ground2: #33240f; --grid: rgba(255, 220, 160, .18); --rim: rgba(255, 220, 150, .6);
+}
+.pk-field.weather-Snow, .pk-field.weather-Snowscape, .pk-field.weather-Hail {
+  --sky1: #0f1b2e; --sky2: #2b4566; --sky3: #6f93b8; --sky4: #cfe6f7;
+  --sun: rgba(220, 240, 255, .55); --mount: #1d2d44; --mount2: #34506f;
+  --ground1: #8fa9bf; --ground2: #3d5268; --grid: rgba(255, 255, 255, .2); --rim: rgba(200, 235, 255, .75);
+}
+.pk-field, .pk-field[class*="weather-"] {
+  background:
+    radial-gradient(ellipse 40% 26% at 50% 50%, var(--sun), transparent 70%),
+    linear-gradient(180deg, var(--sky1) 0%, var(--sky2) 28%, var(--sky3) 48%, var(--sky4) 58%, var(--ground1) 58.2%, var(--ground2) 100%);
+  box-shadow: inset 0 0 120px rgba(0, 0, 0, .55);
+  isolation: isolate;
+}
+/* montañas al fondo (dos capas) */
+.pk-field::before {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 41.8%; height: 18%; z-index: 0; pointer-events: none;
+  background:
+    linear-gradient(var(--mount2), var(--mount2)) bottom / 100% 100% no-repeat;
+  clip-path: polygon(0 100%, 0 55%, 7% 35%, 14% 60%, 22% 20%, 31% 55%, 38% 40%, 46% 70%, 55% 25%, 63% 50%, 71% 10%, 80% 55%, 88% 35%, 95% 60%, 100% 45%, 100% 100%);
+  filter: drop-shadow(0 -2px 0 rgba(255, 180, 120, .25));
+  opacity: .9;
+}
+/* suelo de la arena con líneas en perspectiva */
+.pk-field::after {
+  content: ''; position: absolute; left: -50%; width: 200%; bottom: 0; height: 46%; z-index: 0; pointer-events: none;
+  background:
+    repeating-linear-gradient(90deg, var(--grid) 0 2px, transparent 2px 70px),
+    repeating-linear-gradient(0deg, var(--grid) 0 2px, transparent 2px 34px),
+    linear-gradient(180deg, var(--ground1), var(--ground2));
+  transform: perspective(420px) rotateX(38deg);
+  transform-origin: 50% 100%;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 40%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 40%);
+}
+.pk-field .pk-mon, .pk-field .pk-weather { z-index: 1; }
+/* plataformas donde se colocan los Pokémon */
+.pk-shadow {
+  bottom: -2px; width: 210px; height: 46px; border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 35%, rgba(255, 255, 255, .18), rgba(0, 0, 0, .35) 65%), var(--ground1);
+  border: 2px solid var(--rim);
+  box-shadow: 0 0 26px var(--rim), inset 0 -8px 14px rgba(0, 0, 0, .5);
+}
+.pk-sprite-box.back .pk-shadow { width: 250px; height: 54px; bottom: -14px; }
+.pk-sprite { filter: drop-shadow(0 6px 4px rgba(0, 0, 0, .45)); }
+@media (max-width: 800px) {
+  .pk-shadow { width: 130px; height: 30px; }
+  .pk-sprite-box.back .pk-shadow { width: 150px; height: 34px; bottom: -8px; }
+}
