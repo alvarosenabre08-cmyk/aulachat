@@ -61,6 +61,10 @@
           }
         }
       }
+    },
+    "tribes": {
+      ".read": "auth != null",
+      ".write": "auth != null"
     }
   }
 }
