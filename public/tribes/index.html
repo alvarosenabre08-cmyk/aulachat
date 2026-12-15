@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tribes Arena</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ================= LOBBY PRINCIPAL ================= -->
+<section id="scr-lobby" class="screen active">
+  <canvas id="lobby3d"></canvas>
+  <canvas id="lobby-ov"></canvas>
+  <header class="topbar">
+    <div class="logo">TRIBES <span>ARENA</span></div>
+    <div class="me">
+      <input id="in-name" maxlength="16" placeholder="Tu nombre">
+      <div class="acc">
+        <div class="lvl" id="acc-lvl">1</div>
+        <div class="xpwrap"><div class="xpbar"><i id="acc-xp"></i></div><small id="acc-xptxt">0 / 275 XP</small></div>
+      </div>
+      <div class="coins">🪙 <b id="acc-coins">0</b></div>
+      <button class="small ghost" id="btn-view" title="Cambiar entre vista 3D y 2D">Vista: 3D</button>
+    </div>
+  </header>
+
+  <!-- Lobby 3D: tarjeta del jugador, COLLECTION, LOADOUT y PLAY -->
+  <div class="l3-left">
+    <button class="l3-btn" data-tab="crates">💎 COLLECTION<small>Cajas y niveles</small></button>
+    <button class="l3-btn" data-tab="inventory">⚔ LOADOUT<small id="l3-pts">Equipamiento 0/12</small></button>
+    <div class="pcard"><div class="lvl" id="pc-lvl">1</div><div><b id="pc-name">Jugador</b><div class="xpbar"><i id="pc-xp"></i></div><small id="pc-xptxt">Nivel 1</small></div></div>
+  </div>
+  <div class="l3-right">
+    <button class="l3-gear" id="btn-gear" title="Ajustes">⚙</button>
+    <button class="l3-play" id="btn-play">✕ PLAY</button>
+  </div>
+  <div class="l3-hint">WASD caminar · Shift correr · Espacio saltar · arrastra con el ratón para girar la cámara · E interactuar</div>
+  <div class="l3-prompt" id="l3-prompt"></div>
+
+  <!-- Menú de juego (en 3D se abre con PLAY; en 2D se ve siempre) -->
+  <div class="playpanel" id="playpanel">
+    <button class="close ghost" id="pp-close">✕</button>
+    <div class="play">
+      <div class="card">
+        <h3>Partida rápida</h3>
+        <p class="muted">Te une a una sala pública libre o crea una.</p>
+        <div class="row3">
+          <button class="big" data-quick="1v1">1v1</button>
+          <button class="big" data-quick="2v2">2v2</button>
+          <button class="big" data-quick="3v3">3v3</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Salas personalizadas</h3>
+        <p class="muted">Elige modo, mapa, rondas, contraseña y bots.</p>
+        <div class="row2">
+          <button class="big" id="btn-create">Crear sala</button>
+          <button class="big ghost" id="btn-browse">Ver salas</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Práctica contra bots</h3>
+        <p class="muted">Sin conexión. Da media recompensa.</p>
+        <div class="row3">
+          <button class="big ghost" data-practice="1v1">1v1</button>
+          <button class="big ghost" data-practice="2v2">2v2</button>
+          <button class="big ghost" data-practice="3v3">3v3</button>
+        </div>
+        <button class="small ghost" id="btn-dummy" style="margin-top:8px;width:100%">🎯 Maniquí de pruebas</button>
+      </div>
+      <p class="netstatus" id="netstatus"></p>
+    </div>
+  </div>
+
+  <nav class="bottombar">
+    <button data-tab="inventory"><b>1</b> INVENTARIO <small id="tab-pts">0/12</small></button>
+    <button data-tab="crates"><b>2</b> CAJAS <span class="badge" id="tab-crates">0</span></button>
+    <button data-tab="levels"><b>3</b> NIVELES</button>
+  </nav>
+</section>
+
+<!-- ================= SALA (plataformas Azul / Rojo) ================= -->
+<section id="scr-room" class="screen">
+  <header class="topbar">
+    <button class="ghost" id="btn-leave-room">← Salir</button>
+    <div class="roomtitle"><b id="room-name">Sala</b> <span id="room-tags"></span></div>
+    <div class="coins"><span id="room-host"></span></div>
+  </header>
+  <main class="room-main">
+    <div class="team-col blue">
+      <div class="platform blue"><div class="holo" id="cnt-blue">0/3</div><div class="disc"></div></div>
+      <ul id="list-blue" class="plist"></ul>
+      <button class="big blue" id="join-blue">UNIRSE AZUL</button>
+      <button class="small ghost host-only" id="bot-blue">+ Bot azul</button>
+    </div>
+    <div class="room-center">
+      <div class="countdown" id="room-cd"></div>
+      <div class="card">
+        <h3>Ajustes de la sala</h3>
+        <div class="settings" id="room-settings"></div>
+      </div>
+      <div class="card">
+        <h3>Espectadores</h3>
+        <ul id="list-spec" class="plist"></ul>
+        <button class="small ghost" id="join-spec">Ir a espectadores</button>
+      </div>
+      <div class="card loadmini">
+        <h3>Tu equipamiento</h3>
+        <div id="room-loadout"></div>
+        <button class="small" data-tab="inventory">Cambiar (Inventario)</button>
+      </div>
+      <button class="big start host-only" id="btn-start">EMPEZAR PARTIDA</button>
+      <p class="muted center" id="room-hint"></p>
+    </div>
+    <div class="team-col red">
+      <div class="platform red"><div class="holo" id="cnt-red">0/3</div><div class="disc"></div></div>
+      <ul id="list-red" class="plist"></ul>
+      <button class="big red" id="join-red">UNIRSE ROJO</button>
+      <button class="small ghost host-only" id="bot-red">+ Bot rojo</button>
+    </div>
+  </main>
+</section>
+
+<!-- ================= PARTIDA ================= -->
+<section id="scr-game" class="screen">
+  <canvas id="cv3"></canvas>
+  <canvas id="cv"></canvas>
+  <div class="hud-top">
+    <div class="teamhud blue" id="hud-blue"></div>
+    <div class="clock">
+      <div class="score"><span class="b" id="sc-blue">0</span><span class="t" id="hud-timer">0:00</span><span class="r" id="sc-red">0</span></div>
+      <small id="hud-state"></small>
+    </div>
+    <div class="teamhud red" id="hud-red"></div>
+  </div>
+  <div class="killfeed" id="killfeed"></div>
+  <div class="banner" id="banner"></div>
+  <div class="hud-bottom" id="hud-bottom">
+    <div class="bars">
+      <div class="hpbar"><i id="hud-hp"></i><b id="hud-os"></b><span id="hud-hptxt">100</span></div>
+      <div class="stbar"><i id="hud-st"></i></div>
+    </div>
+    <div class="slots" id="hud-slots"></div>
+  </div>
+  <div class="keys">WASD mover · Ratón apuntar · Clic izq. atacar · Clic der. secundaria · 1/2 o rueda cambiar arma · E utilidad · F escudo · Q esquivar · Shift correr · Tab marcador · Esc menú</div>
+
+  <!-- Fase de preparación -->
+  <div class="prep" id="prep">
+    <h2>Fase de preparación <span id="prep-t">15</span>s</h2>
+    <div class="prep-grid">
+      <div><h4>Tu equipamiento</h4><div id="prep-mine"></div><button class="small" id="prep-edit">Ajustar 12 puntos</button></div>
+      <div><h4>Equipo rival</h4><div id="prep-rivals"></div></div>
+    </div>
+    <button class="small ghost" id="prep-hide">Ocultar</button>
+  </div>
+  <div class="scoreboard" id="scoreboard"></div>
+  <div class="menu" id="esc-menu">
+    <div class="card">
+      <h3>Menú</h3>
+      <button class="big" id="esc-resume">Seguir</button>
+      <button class="big ghost" id="esc-leave">Abandonar partida</button>
+    </div>
+  </div>
+  <div class="results" id="results"></div>
+  <!-- Controles táctiles (solo en pantallas táctiles) -->
+  <div class="touch" id="touch">
+    <div class="joy" id="joy-move"><i></i></div>
+    <div class="joy right" id="joy-aim"><i></i></div>
+    <div class="tbtns">
+      <button data-t="q">Q<br><small>Esquivar</small></button>
+      <button data-t="e">E<br><small>Utilidad</small></button>
+      <button data-t="rmb" data-hold="1">◎<br><small>Secundaria</small></button>
+      <button data-t="f" data-hold="1">F<br><small>Escudo</small></button>
+      <button data-t="sw">⇄<br><small>Arma</small></button>
+      <button data-t="sh" data-toggle="1">⇧<br><small>Esprint</small></button>
+    </div>
+  </div>
+</section>
+
+<!-- ================= MODALES ================= -->
+<div class="modal" id="modal">
+  <div class="modal-box">
+    <button class="close" id="modal-close">✕</button>
+    <div class="modal-tabs">
+      <button data-tab="inventory">INVENTARIO</button>
+      <button data-tab="crates">CAJAS</button>
+      <button data-tab="levels">NIVELES</button>
+    </div>
+    <div id="modal-body"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="vendor/three.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/data.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/net.js"></script>
+<script src="js/render.js"></script>
+<script src="js/world3d.js"></script>
+<script src="js/render3d.js"></script>
+<script src="js/lobby3d.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
