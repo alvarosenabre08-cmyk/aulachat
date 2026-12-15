@@ -99,6 +99,15 @@ export function GameMenu({ ctx, onClose, post }) {
           <div className="game-option-icon">🌍</div>
           <div><div className="perm-name">OpenFront</div><div className="hint">Conquista el mapa contra tus amigos. Se abre el juego con la partida creada y se publica en el canal para que se unan.</div></div>
         </button>
+        <button className="game-option" onClick={() => {
+          // Tribes Arena vive en public/tribes/ y usa la misma sesión de AulaChat
+          const url = `/tribes/index.html?name=${encodeURIComponent(ctx.profile.name.slice(0, 16))}`;
+          if (window.open(url, '_blank')) onClose();
+          else setErr('Tu navegador ha bloqueado la pestaña de Tribes Arena. Permite las ventanas emergentes para AulaChat y vuelve a pulsar.');
+        }}>
+          <div className="game-option-icon">🏹</div>
+          <div><div className="perm-name">Tribes Arena</div><div className="hint">Combate por equipos en 3D: 1v1, 2v2, 3v3 y salas personalizadas. Se abre en una pestaña nueva.</div></div>
+        </button>
         {Object.entries(GAMES).map(([type, g]) => (
           <button key={type} className="game-option" disabled={busy}
             onClick={() => {
