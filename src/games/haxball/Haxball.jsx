@@ -1393,6 +1393,8 @@ export default function Haxball({ embed }) {
   const [mapId, setMapId] = useState(currentMap); // mapa de la sala (para redibujar el canvas)
   const [chooseMap, setChooseMap] = useState(false); // (AulaChat) la sala no existe: elegir mapa
   const [chatMessage, setChatMessage] = useState("");
+  // (AulaChat) chat general o solo para tu equipo
+  const [chatScope, setChatScope] = useState("all");
   const [copied, setCopied] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   // Predicción del balón (experimental): desactivada, metía demasiado retraso
@@ -3464,6 +3466,7 @@ export default function Haxball({ embed }) {
     push(ref(db, `rooms/${roomId}/messages`), {
       sender: playerName,
       text,
+      scope: chatScope,
       team: info.current[user.uid]?.team || selectedTeam,
       time: new Date().toLocaleTimeString([], {
         hour: "2-digit",
@@ -3838,27 +3841,6 @@ export default function Haxball({ embed }) {
                 </span>
                 <div
                   className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800"
-                  title={amHost ? "Mapa del campo" : "Solo el host puede cambiar el mapa"}
-                >
-                  <span className="px-1.5 text-[10px] font-black text-slate-500">MAPA</span>
-                  {MAP_IDS.map((id) => (
-                    <button
-                      key={id}
-                      onClick={() => changeMap(id)}
-                      disabled={!amHost}
-                      title={amHost ? `Cambiar al mapa ${MAPS[id].label} (saque desde el centro)` : "Solo el host puede cambiar el mapa"}
-                      className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black transition ${
-                        mapId === id
-                          ? "bg-sky-400 text-slate-950"
-                          : "text-slate-400 enabled:hover:text-white disabled:opacity-60"
-                      }`}
-                    >
-                      {id === "futsal" ? "⬛ FUTSAL" : "🟩 VERDE"}
-                    </button>
-                  ))}
-                </div>
-                <div
-                  className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800"
                   title={
                     amHost
                       ? "Velocidad del juego"
@@ -3875,6 +3857,21 @@ export default function Haxball({ embed }) {
                   >
                     🎬 {meta?.replays !== false ? "REPLAY" : "SIN REPLAY"}
                   </button>
+                  {MAP_IDS.map((id) => (
+                    <button
+                      key={id}
+                      onClick={() => changeMap(id)}
+                      disabled={!amHost}
+                      title={amHost ? "Cambiar de mapa (saque desde el centro)" : "Solo el host puede cambiar el mapa"}
+                      className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black transition ${
+                        mapId === id
+                          ? "bg-sky-400 text-slate-950"
+                          : "text-slate-400 enabled:hover:text-white disabled:opacity-60"
+                      }`}
+                    >
+                      {MAPS[id].label.toUpperCase()}
+                    </button>
+                  ))}
                   {SPEEDS.map((p) => (
                     <button
                       key={p.val}
@@ -4216,12 +4213,38 @@ export default function Haxball({ embed }) {
             </div>
 
             <div className="flex-1 bg-slate-900/90 border border-slate-800 rounded-2xl p-4 flex flex-col min-h-[280px] shadow-xl">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 block">
-                Chat
-              </span>
+              <div className="flex items-center gap-2 mb-3">
+                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                  Chat
+                </span>
+                {[
+                  ["all", "🌍 General"],
+                  ["team", "👥 Equipo"],
+                ].map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setChatScope(k)}
+                    className={`text-[11px] font-bold px-2.5 py-1 rounded-lg transition ${
+                      chatScope === k
+                        ? "bg-emerald-500 text-slate-950"
+                        : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
 
               <div className="flex-1 bg-slate-950 border border-slate-800 rounded-xl p-3 overflow-y-auto space-y-2 mb-3 text-xs max-h-56">
-                {messages.map((msg) => (
+                {messages
+                  .filter((msg) => {
+                    // Los de equipo solo los ve ese equipo
+                    const mine = info.current[user?.uid]?.team || selectedTeam;
+                    if (msg.scope === "team" && msg.team !== mine) return false;
+                    return chatScope === "all" || msg.scope === "team";
+                  })
+                  .map((msg) => (
                   <div key={msg.id} className="space-x-1.5 leading-relaxed">
                     <span className="text-slate-500 text-[10px] font-mono">
                       {msg.time}
@@ -4232,6 +4255,9 @@ export default function Haxball({ embed }) {
                     >
                       {msg.sender}:
                     </span>
+                    {msg.scope === "team" && (
+                      <span className="text-[10px] text-emerald-400">👥</span>
+                    )}
                     <span className="text-slate-200">{msg.text}</span>
                   </div>
                 ))}
@@ -4243,7 +4269,7 @@ export default function Haxball({ embed }) {
                   maxLength={120}
                   value={chatMessage}
                   onChange={(e) => setChatMessage(e.target.value)}
-                  placeholder="Mensaje..."
+                  placeholder={chatScope === "team" ? "Mensaje a tu equipo..." : "Mensaje a todos..."}
                   className="flex-1 min-w-0 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
                 />
                 <button
