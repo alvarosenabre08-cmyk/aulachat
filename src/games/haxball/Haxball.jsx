@@ -114,7 +114,7 @@ const REST_NET = 0.05;
 // Versión del juego: si una sala se creó con otra versión, los datos no encajan
 // (pasa si alguien no recarga la página después de un cambio). Súbela al cambiar
 // el formato de los datos.
-const GAME_VERSION = 23; // 23: apuntar, pases y menos retraso
+const GAME_VERSION = 24; // 24: red más estable con varios jugadores (probado con simulador)
 const MAX_PLAYERS = 12; // 6 contra 6
 const SYNC_MS = 33; // 30 envíos/s
 const SYNC_MS_CROWDED = 50; // 20 envíos/s cuando hay más de 8 jugadores
@@ -189,14 +189,18 @@ const BIT_KICK = 16;
 const sidOf = (uid) => uid.slice(0, 6);
 
 // Foto del host: "hora|chuts|bx,by,bvx,bvy|sid,x,y,vx,vy,chutando,sinConexión|..."
-const encState = (t, k, b, ents, info) => {
+// Al final de cada jugador: qué envío de teclas suyo ha usado el host y hace cuántos ms
+// le llegó (así cada uno sabe exactamente con qué retraso le ve el host)
+const encState = (t, k, b, ents, info, inputs) => {
   let s = `${t}|${k}|${r1(b.x)},${r1(b.y)},${r2(b.vx)},${r2(b.vy)}`;
+  const nowMs = Date.now();
   for (const id in ents) {
     if (!info[id]) continue;
     const p = ents[id];
+    const inp = inputs && inputs[id];
     s += `|${sidOf(id)},${r1(p.x)},${r1(p.y)},${r2(p.vx)},${r2(p.vy)},${
       p.isKicking ? 1 : 0
-    },${p.stale ? 1 : 0}`;
+    },${p.stale ? 1 : 0}${inp && inp.seq ? `,${inp.seq % 1000000},${Math.min(nowMs - inp.at, 9999)}` : ""}`;
   }
   return s;
 };
@@ -216,6 +220,8 @@ const decState = (str) => {
       vy: +a[4] || 0,
       k: a[5] === "1",
       s: a[6] === "1",
+      ack: a[7] !== undefined ? +a[7] : -1,
+      age: +a[8] || 0,
     });
   }
   const kp = String(parts[1]).split("~");
@@ -232,11 +238,11 @@ const decState = (str) => {
 // Teclas de un jugador: "teclas,vecesQueHaPulsadoChutar"
 // El tercer número cambia en cada envío: así el host sabe que sigues conectado
 // aunque estés quieto (si el texto no cambia, Firebase no avisa)
-const encInput = (bits, kc, seq) => `${bits},${kc},${seq}`;
+const encInput = (bits, kc, seq, lag = 0) => `${bits},${kc},${seq},${lag}`;
 const decInput = (str) => {
   if (typeof str !== "string") return null;
   const a = str.split(",");
-  return { bits: +a[0] || 0, kc: +a[1] || 0, seq: +a[2] || 0 };
+  return { bits: +a[0] || 0, kc: +a[1] || 0, seq: +a[2] || 0, lag: +a[3] || 0 };
 };
 
 // ----------------------------------------------------
@@ -1264,6 +1270,8 @@ export default function Haxball({ embed }) {
   const hostMe = useRef(null); // (invitado) dónde me tiene el host
   const hostMeHist = useRef({ snaps: [], x: 0, y: 0, vx: 0, vy: 0 }); // (invitado) mis fotos del host, para dibujar el balón pegado a mí
   const lastStateRecv = useRef(0); // (invitado) última foto recibida del host
+  const snapLate = useRef([]); // (invitado) retraso de las últimas fotos
+  const onHostSwitch = useRef(null);
   // Conexión directa: host -> { [invitado]: { pc, dc, sess } }; invitado -> { pc, dc, ... }
   const p2p = useRef({ peers: {}, guest: null, lastState: 0 });
   const particles = useRef([]);
@@ -1529,6 +1537,19 @@ export default function Haxball({ embed }) {
       // Nuevo host: le damos un momento antes de pensar que se ha caído
       if (hostChanged || wasHost) lastStateRecv.current = Date.now();
       if (hostChanged && !isHost.current) { handoffRef.current = true; setHandoff(true); }
+      // Cambio de host: dejo al momento la conexión con el host viejo y escucho al nuevo
+      // (antes se esperaba hasta 1 s con el balón congelado y luego daba un salto)
+      if (hostChanged) {
+        p2p.current.lastState = 0;
+        if (!isHost.current) {
+          // Las fotos del host viejo llevan otra hora: fuera, para no mezclarlas con las nuevas
+          const keepLast = (arr) => { if (arr && arr.length > 1) arr.splice(0, arr.length - 1); };
+          keepLast(ball.current.snaps);
+          keepLast(hostMeHist.current.snaps);
+          for (const id in ents.current) keepLast(ents.current[id].snaps);
+        }
+        onHostSwitch.current && onHostSwitch.current();
+      }
       speedRef.current = m.speed || DEFAULT_SPEED;
       scoresRef.current = { red: m.scoreRed || 0, blue: m.scoreBlue || 0 };
       goalOpen.current = (m.goalAt || 0) > (m.kickoff || 0);
@@ -1674,7 +1695,7 @@ export default function Haxball({ embed }) {
       // Llegan por dos caminos (directo y Firebase): me quedo con el más nuevo
       const prev = inputs.current[id];
       if (prev && v.seq && prev.seq && v.seq < prev.seq) return;
-      inputs.current[id] = { bits: v.bits, at: Date.now(), seq: v.seq };
+      inputs.current[id] = { bits: v.bits, at: Date.now(), seq: v.seq, lag: v.lag };
       const p = ents.current[id];
       if (p) {
         // Cada pulsación de chutar cuenta aunque haya sido muy rápida
@@ -1693,6 +1714,10 @@ export default function Haxball({ embed }) {
       if (!v) return;
       const lt = toLocalTime(`host:${hostIdRef.current}`, v.t);
       lastStateRecv.current = Date.now();
+      // Lo que tarda cada foto respecto a la más rápida (para saber lo irregular que es la red)
+      const sl = snapLate.current;
+      sl.push(Date.now() - lt);
+      if (sl.length > 90) sl.shift();
       if (handoffRef.current) { handoffRef.current = false; setHandoff(false); }
 
       const b = ball.current;
@@ -1716,7 +1741,7 @@ export default function Haxball({ embed }) {
         const p = id && ents.current[id];
         if (!p) continue;
         if (id === uid) {
-          hostMe.current = { t: lt, x: sp.x, y: sp.y, vx: sp.vx, vy: sp.vy, fresh: true };
+          hostMe.current = { t: lt, x: sp.x, y: sp.y, vx: sp.vx, vy: sp.vy, fresh: true, ack: sp.ack, age: sp.age };
           const hs = hostMeHist.current.snaps;
           if (!hs.length || lt > hs[hs.length - 1].t) {
             hs.push({ t: lt, x: sp.x, y: sp.y, vx: sp.vx, vy: sp.vy });
@@ -1840,6 +1865,12 @@ export default function Haxball({ embed }) {
     };
 
     // Vigilante: abre, reintenta o cierra conexiones directas según quién sea el host
+    onHostSwitch.current = () => {
+      if (isHost.current) return;
+      stateOn();
+      const hid = hostIdRef.current;
+      if (P2P_SUPPORTED && hid && hid !== uid && (!P.guest || P.guest.hostId !== hid)) guestConnect(hid);
+    };
     const rtcTimer = setInterval(() => {
       const hostId = hostIdRef.current;
       if (isHost.current) {
@@ -1990,6 +2021,7 @@ export default function Haxball({ embed }) {
       unsubRtcChg();
       if (myRtcUnsub) myRtcUnsub();
       clearInterval(rtcTimer);
+      onHostSwitch.current = null;
       closePeer(P.guest);
       P.guest = null;
       for (const id in P.peers) closePeer(P.peers[id]);
@@ -2112,6 +2144,10 @@ export default function Haxball({ embed }) {
     let predW = 0; // (invitado) 1 = el balón se dibuja con mi chut ya aplicado (sin esperar al host)
     let predHoldUntil = 0;
     let lagMs = 120; // (invitado) con cuánto retraso me ve el host (se calcula solo)
+    let renderDelay = 50; // (invitado) cuánto en el pasado dibujo a los demás (se adapta a la red)
+    let renderDelayAt = 0;
+    const sentInputs = []; // (invitado) cuándo mandé cada envío de teclas
+    let lastInputChange = 0;
     const recErr = { x: 0, y: 0, vx: 0, vy: 0 }; // (invitado) corrección pendiente
     const recTmp = { x: 0, y: 0, vx: 0, vy: 0 };
     const aimInfo = { x: 0, y: 0, target: null, inReach: false };
@@ -2263,7 +2299,10 @@ export default function Haxball({ embed }) {
           const dx = b.x - p.x;
           const dy = b.y - p.y;
           const d = Math.hypot(dx, dy);
-          if (d > 0 && d < PLAYER_R + BALL_R + KICK_DIST) {
+          // Quien juega con retraso ve el balón un poco "tarde": le doy algo de margen
+          // en los chuts que pulsa (como hacen los juegos online: se favorece al que chuta)
+          const lagBonus = p.kickPending > 0 && id !== uid ? Math.min(10, (inputs.current[id]?.lag || 0) * 0.05) : 0;
+          if (d > 0 && d < PLAYER_R + BALL_R + KICK_DIST + lagBonus) {
             applyKick(b, kickVector(p, p.bits || 0, b, all, id, kickTmp));
             p.kickReady = false;
             p.kickPending = 0;
@@ -2440,14 +2479,18 @@ export default function Haxball({ embed }) {
       me.isKicking = !!(bits & BIT_KICK);
       stepPlayer(me, bits);
 
-      // No atravesar a los demás (tal y como los veo)
+      // No atravesar a los demás. Los demás se dibujan un poco en el pasado, así que
+      // para chocar uso dónde estarán ahora (si no, chocas con "fantasmas")
+      const ahead = Math.min((renderDelay + lagMs * 0.5) / (1000 / tickRate), 14);
       for (const id in ents.current) {
         if (id === uid) continue;
         const o = ents.current[id];
-        tmpDisc.x = o.x;
-        tmpDisc.y = o.y;
+        if (o.stale) continue;
+        tmpDisc.x = o.x + (o.vx || 0) * ahead;
+        tmpDisc.y = o.y + (o.vy || 0) * ahead;
         tmpDisc.vx = o.vx || 0;
         tmpDisc.vy = o.vy || 0;
+        tmpDisc.inv = PLAYER_INV_MASS; // como en el host: los dos se empujan
         collide(me, tmpDisc, REST_PLAYER_PLAYER);
       }
       for (let i = 0; i < POST_DISCS.length; i++) collide(me, POST_DISCS[i], REST_POST);
@@ -2482,10 +2525,22 @@ export default function Haxball({ embed }) {
               }
               if (dd > worstD) worstD = dd;
             }
-            if (worstD > 12 * 12 && bestD < 18 * 18) {
+            if (hm.ack < 0 && worstD > 12 * 12 && bestD < 18 * 18) {
               lagMs += (bestL * tickMs - lagMs) * 0.15;
             }
-            const s = sampleAt(myHist, hm.t - lagMs, tickRate, recTmp);
+            // Momento de MI historial que corresponde a esta foto del host:
+            // cuando mandé las teclas que ha usado + el tiempo que lleva usándolas
+            let tEq = hm.t - lagMs;
+            if (hm.ack >= 0) {
+              for (let i = sentInputs.length - 1; i >= 0; i--) {
+                if (sentInputs[i].s === hm.ack) {
+                  tEq = sentInputs[i].t + hm.age - tickMs * 0.5;
+                  lagMs += (hm.t - tEq - lagMs) * 0.2;
+                  break;
+                }
+              }
+            }
+            const s = sampleAt(myHist, tEq, tickRate, recTmp);
             const ex = hm.x - s.x;
             const ey = hm.y - s.y;
             if (ex * ex + ey * ey > 60 * 60) {
@@ -2607,7 +2662,17 @@ export default function Haxball({ embed }) {
         // entre dos fotos del host: así se ven fluidos y todos ven lo mismo
         // Con conexión directa llegan muchas más fotos y más regulares: espero menos
         const directNow = Date.now() - p2p.current.lastState < 500;
-        const renderT = wallNow - (directNow ? 50 : syncMs * 1.5 + 30);
+        // Dibujo a los demás un poco en el pasado. Si las fotos llegan muy irregulares
+        // (wifi mala), espero un poco más para no tener que inventar y luego dar saltos
+        if (now - renderDelayAt > 500) {
+          renderDelayAt = now;
+          const base = directNow ? 50 : syncMs * 1.5 + 30;
+          const late = snapLate.current.slice().sort((a, c) => a - c);
+          const p90 = late.length > 20 ? late[Math.floor(late.length * 0.8)] : 0;
+          const want = Math.min(Math.max(base, p90 + (directNow ? 20 : syncMs) + 8), 150);
+          renderDelay += (want - renderDelay) * (want > renderDelay ? 0.6 : 0.2);
+        }
+        const renderT = wallNow - renderDelay;
         for (const id in all) {
           const p = all[id];
           if (id === uid) {
@@ -2645,6 +2710,18 @@ export default function Haxball({ embed }) {
               if (myKicks[i].near) predHoldUntil = wallNow + 250;
               myKicks.splice(i, 1);
             }
+          }
+        }
+        // Si el balón del host salta de golpe (gol, saque, cambio de host), no mezclo
+        // con mi chut predicho: se vería el balón parpadear en un sitio raro
+        if (hb && hsn.length > 1) {
+          const hp = hsn[hsn.length - 2];
+          if ((hb.x - hp.x) ** 2 + (hb.y - hp.y) ** 2 > 80 * 80) {
+            myKicks.length = 0;
+            predHoldUntil = 0;
+            predW = 0;
+            ballOff.x = ballOff.y = 0;
+            prevHb = null;
           }
         }
         // Cuando chuto, el balón sale al momento en mi pantalla (sin esperar al host)
@@ -2709,6 +2786,19 @@ export default function Haxball({ embed }) {
           prevHb = null;
           ballOff.x = 0;
           ballOff.y = 0;
+        }
+        // Solo para dibujar: el balón nunca se pinta "dentro" de un jugador
+        // (pasa al mezclar el balón predicho con jugadores dibujados un poco en el pasado)
+        for (const id in all) {
+          const p = all[id];
+          const ddx = b.x - p.dx;
+          const ddy = b.y - p.dy;
+          const dd = Math.hypot(ddx, ddy);
+          const minD = PLAYER_R + BALL_R;
+          if (dd > 0.01 && dd < minD) {
+            b.x = p.dx + (ddx / dd) * minD;
+            b.y = p.dy + (ddy / dd) * minD;
+          }
         }
         b.px = b.x;
         b.py = b.y;
@@ -2810,7 +2900,7 @@ export default function Haxball({ embed }) {
         const peers = Object.values(P.peers).filter((p) => p.dc && p.dc.readyState === "open");
         let snapStr = null;
         if (steps > 0 && peers.length) {
-          snapStr = encState(Date.now(), kTag(), b, all, info.current);
+          snapStr = encState(Date.now(), kTag(), b, all, info.current, inputs.current);
           for (const p of peers) {
             try {
               p.dc.send(snapStr);
@@ -2827,7 +2917,7 @@ export default function Haxball({ embed }) {
           lastSync = now;
           set(
             ref(db, `${base}/state`),
-            snapStr || encState(Date.now(), kTag(), b, all, info.current)
+            snapStr || encState(Date.now(), kTag(), b, all, info.current, inputs.current)
           ).catch(() => {});
         }
       } else {
@@ -2837,11 +2927,17 @@ export default function Haxball({ embed }) {
         const g = P.guest;
         const direct = g && g.open && g.hostId === hostIdRef.current && g.dc.readyState === "open";
         const changed = str !== lastInputStr;
-        if (changed || now - lastInputSent > (direct ? 100 : 300)) {
+        if (changed) lastInputChange = now;
+        // Por la conexión directa algún mensaje se pierde: tras cada cambio de teclas
+        // lo repito unos fotogramas para que el host no se quede con las teclas viejas
+        const resend = direct && now - lastInputChange < 150 && now - lastInputSent > 15;
+        if (changed || resend || now - lastInputSent > (direct ? 50 : 300)) {
           lastInputStr = str;
           lastInputSent = now;
           inputSeq = Math.max(inputSeq + 1, Date.now());
-          const msg = encInput(bits, kickPresses.current, inputSeq);
+          sentInputs.push({ s: inputSeq % 1000000, t: Date.now() });
+          if (sentInputs.length > 200) sentInputs.splice(0, sentInputs.length - 200);
+          const msg = encInput(bits, kickPresses.current, inputSeq, Math.round(Math.min(lagMs, 400)));
           if (direct) {
             try {
               g.dc.send(msg);
