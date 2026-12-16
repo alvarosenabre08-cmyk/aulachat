@@ -66,24 +66,52 @@ const serverNow = () => Date.now() + serverOffset;
 // ----------------------------------------------------
 // Campo (medidas parecidas al estadio "Classic" de Haxball)
 // ----------------------------------------------------
-const CW = 900; // tamaño del canvas
-const CH = 480;
+// Hay dos mapas. El CLÁSICO es el de siempre (sus valores no se tocan).
+// FUTSAL: campo más grande y oscuro, balón más pequeño y ligero (sale con más
+// potencia y se desliza más), jugadores un pelín más rápidos y postes casi invisibles
+// (valores inspirados en los mapas de futsal de Haxball: balón 6.25, invMass 1.5,
+// aceleración 0.11, aceleración chutando 0.083).
+const MAPS = {
+  classic: {
+    label: "Clásico",
+    cw: 900, ch: 480,
+    pitch: { left: 30, right: 870, top: 40, bottom: 440 }, // 840 x 400
+    goalHalf: 64, goalDepth: 28, postR: 8,
+    ballR: 7.5, ballInvMass: 1,
+    accel: 0.1, accelKicking: 0.07,
+    centerR: 75, spawnDx: 280,
+  },
+  futsal: {
+    label: "Futsal",
+    cw: 1200, ch: 620,
+    pitch: { left: 40, right: 1160, top: 50, bottom: 570 }, // 1120 x 520
+    goalHalf: 72, goalDepth: 30, postR: 3,
+    ballR: 6.25, ballInvMass: 1.5,
+    accel: 0.11, accelKicking: 0.083,
+    centerR: 95, spawnDx: 380,
+  },
+};
+const MAP_IDS = Object.keys(MAPS);
+let currentMap = "classic";
+
+let CW = 900; // tamaño del canvas
+let CH = 480;
 const PITCH = { left: 30, right: 870, top: 40, bottom: 440 }; // 840 x 400
-const CX = CW / 2;
-const CY = CH / 2;
-const GOAL_HALF = 64;
-const GOAL_TOP = CY - GOAL_HALF;
-const GOAL_BOTTOM = CY + GOAL_HALF;
-const GOAL_DEPTH = 28;
-const POST_R = 8;
+let CX = CW / 2;
+let CY = CH / 2;
+let GOAL_HALF = 64;
+let GOAL_TOP = CY - GOAL_HALF;
+let GOAL_BOTTOM = CY + GOAL_HALF;
+let GOAL_DEPTH = 28;
+let POST_R = 8;
 const PLAYER_R = 16; // un pelín más grandes que en Haxball (15)
-const BALL_R = 7.5; // bastante más pequeño que en Haxball (10): más control y más juego
+let BALL_R = 7.5; // bastante más pequeño que en Haxball (10): más control y más juego
 
 // ----------------------------------------------------
 // Física (valores de Haxball, por "tick" a 60 ticks/s)
 // ----------------------------------------------------
-const PLAYER_ACCEL = 0.1;
-const PLAYER_ACCEL_KICKING = 0.07; // vas más lento mientras mantienes chutar
+let PLAYER_ACCEL = 0.1;
+let PLAYER_ACCEL_KICKING = 0.07; // vas más lento mientras mantienes chutar
 const PLAYER_DAMPING = 0.96;
 const BALL_DAMPING = 0.99;
 const KICK_STRENGTH = 5;
@@ -96,7 +124,7 @@ const PASS_MIN_DIST = 70;
 const PASS_MAX_DIST = 520;
 const KICK_BUFFER_TICKS = 14; // chut pulsado un pelín antes de llegar al balón: sigue valiendo (~0,2 s)
 const PLAYER_INV_MASS = 0.5; // el jugador pesa el doble que el balón
-const BALL_INV_MASS = 1;
+let BALL_INV_MASS = 1;
 
 // Rebotes (0 = nada, 1 = rebote perfecto)
 const REST_WALL = 0.72; // balón contra la pared: alto para jugar con las paredes
@@ -114,7 +142,7 @@ const REST_NET = 0.05;
 // Versión del juego: si una sala se creó con otra versión, los datos no encajan
 // (pasa si alguien no recarga la página después de un cambio). Súbela al cambiar
 // el formato de los datos.
-const GAME_VERSION = 26; // 26: balón pegado al conducir sin ser host (sin hueco)
+const GAME_VERSION = 27; // 27: elegir mapa (Clásico / Futsal)
 const MAX_PLAYERS = 12; // 6 contra 6
 const SYNC_MS = 33; // 30 envíos/s
 const SYNC_MS_CROWDED = 50; // 20 envíos/s cuando hay más de 8 jugadores
@@ -126,7 +154,7 @@ const REPLAY_SPEED = 0.6; // cámara lenta
 const REPLAY_DELAY_MS = 900; // tras la celebración
 const REPLAY_EXTRA_MS = 4800; // el saque espera esto de más cuando hay repeticiones
 const REC_KEEP_MS = 5000; // cuánto se guarda en memoria
-const CENTER_R = 75; // círculo central (saque)
+let CENTER_R = 75; // círculo central (saque)
 const ROOM_STALE_MS = 10 * 60 * 1000; // salas sin actividad 10 min → se borran
 const ACTIVE_EVERY_MS = 60 * 1000; // el host marca la sala como activa cada minuto
 const LOBBY_EVERY_MS = 10 * 1000; // el host actualiza la lista de salas cada 10 s
@@ -161,6 +189,40 @@ const POST_DISCS = POSTS.map((p) => ({
 
 const DPR =
   typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+
+// Cambia todas las medidas y la física al mapa elegido
+function applyMap(id) {
+  const m = MAPS[id] ? id : "classic";
+  const c = MAPS[m];
+  currentMap = m;
+  CW = c.cw;
+  CH = c.ch;
+  Object.assign(PITCH, c.pitch);
+  CX = CW / 2;
+  CY = CH / 2;
+  GOAL_HALF = c.goalHalf;
+  GOAL_TOP = CY - GOAL_HALF;
+  GOAL_BOTTOM = CY + GOAL_HALF;
+  GOAL_DEPTH = c.goalDepth;
+  POST_R = c.postR;
+  BALL_R = c.ballR;
+  BALL_INV_MASS = c.ballInvMass;
+  PLAYER_ACCEL = c.accel;
+  PLAYER_ACCEL_KICKING = c.accelKicking;
+  CENTER_R = c.centerR;
+  SPAWN_DX = c.spawnDx;
+  POSTS.length = 0;
+  POSTS.push(
+    { x: PITCH.left, y: GOAL_TOP },
+    { x: PITCH.left, y: GOAL_BOTTOM },
+    { x: PITCH.right, y: GOAL_TOP },
+    { x: PITCH.right, y: GOAL_BOTTOM }
+  );
+  POSTS.forEach((p, i) => Object.assign(POST_DISCS[i], { x: p.x, y: p.y, vx: 0, vy: 0, r: POST_R, inv: 0 }));
+  stuckBall.r = BALL_R;
+  replayCanvas = null;
+  return m;
+}
 
 // Ritmo del juego (1 = Haxball original). NORMAL va un pelín más rápido.
 const SPEEDS = [
@@ -433,10 +495,11 @@ function botThink(id, p, ball, all, inf, km, level, st, tick) {
   return bits;
 }
 
+let SPAWN_DX = 280;
 const spawnPos = (team, rank = 0) => {
   const offsets = [0, -70, 70, -140, 140, -35, 35, -105, 105];
   return {
-    x: team === "red" ? CX - 280 : CX + 280,
+    x: team === "red" ? CX - SPAWN_DX : CX + SPAWN_DX,
     y: CY + (offsets[rank] ?? 0),
   };
 };
@@ -635,6 +698,86 @@ const makeCanvas = (w, h) => {
 
 // Campo
 function buildField() {
+  return currentMap === "futsal" ? buildFutsalField() : buildClassicField();
+}
+
+// Futsal: pista oscura, líneas claras, porterías y postes casi transparentes
+function buildFutsalField() {
+  const [c, g] = makeCanvas(CW, CH);
+  g.fillStyle = "#14171b";
+  g.fillRect(0, 0, CW, CH);
+  const pw = PITCH.right - PITCH.left;
+  const sw = pw / 14;
+  for (let i = 0; i < 14; i++) {
+    g.fillStyle = i % 2 === 0 ? "#1f2328" : "#1c2025";
+    g.fillRect(PITCH.left + i * sw, PITCH.top, sw + 1, PITCH.bottom - PITCH.top);
+  }
+  g.strokeStyle = "rgba(214,222,234,0.8)";
+  g.lineWidth = 3;
+  g.lineJoin = "round";
+  g.strokeRect(PITCH.left, PITCH.top, pw, PITCH.bottom - PITCH.top);
+  g.beginPath();
+  g.moveTo(CX, PITCH.top);
+  g.lineTo(CX, PITCH.bottom);
+  g.stroke();
+  g.beginPath();
+  g.arc(CX, CY, CENTER_R, 0, Math.PI * 2);
+  g.stroke();
+  g.fillStyle = "rgba(214,222,234,0.8)";
+  g.beginPath();
+  g.arc(CX, CY, 4, 0, Math.PI * 2);
+  g.fill();
+  // Áreas
+  g.lineWidth = 2;
+  g.strokeStyle = "rgba(214,222,234,0.4)";
+  g.beginPath();
+  g.arc(PITCH.left, CY, 150, -Math.PI / 2, Math.PI / 2);
+  g.stroke();
+  g.beginPath();
+  g.arc(PITCH.right, CY, 150, Math.PI / 2, (Math.PI * 3) / 2);
+  g.stroke();
+  g.fillStyle = "rgba(214,222,234,0.5)";
+  for (const x of [PITCH.left + 110, PITCH.right - 110]) {
+    g.beginPath();
+    g.arc(x, CY, 3, 0, Math.PI * 2);
+    g.fill();
+  }
+  // Porterías: red muy suave
+  [
+    { x: PITCH.left, dir: -1, col: "229,110,86" },
+    { x: PITCH.right, dir: 1, col: "86,137,229" },
+  ].forEach((gl) => {
+    const x0 = gl.dir < 0 ? gl.x - GOAL_DEPTH : gl.x;
+    g.fillStyle = `rgba(${gl.col},0.12)`;
+    g.fillRect(x0, GOAL_TOP, GOAL_DEPTH, GOAL_HALF * 2);
+    g.strokeStyle = "rgba(255,255,255,0.12)";
+    g.lineWidth = 1;
+    for (let y = GOAL_TOP; y <= GOAL_BOTTOM; y += 8) {
+      g.beginPath();
+      g.moveTo(x0, y);
+      g.lineTo(x0 + GOAL_DEPTH, y);
+      g.stroke();
+    }
+    g.strokeStyle = `rgba(${gl.col},0.55)`;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(gl.x, GOAL_TOP);
+    g.lineTo(gl.x + gl.dir * GOAL_DEPTH, GOAL_TOP);
+    g.lineTo(gl.x + gl.dir * GOAL_DEPTH, GOAL_BOTTOM);
+    g.lineTo(gl.x, GOAL_BOTTOM);
+    g.stroke();
+  });
+  // Postes: casi transparentes (siguen parando el balón)
+  POSTS.forEach((p) => {
+    g.beginPath();
+    g.arc(p.x, p.y, POST_R + 1, 0, Math.PI * 2);
+    g.fillStyle = "rgba(255,255,255,0.18)";
+    g.fill();
+  });
+  return c;
+}
+
+function buildClassicField() {
   const [c, g] = makeCanvas(CW, CH);
 
   const sw = 56;
@@ -762,7 +905,7 @@ function discSprite(team, kicking, num) {
 }
 
 function ballSprite() {
-  let s = spriteCache.get("ball");
+  let s = spriteCache.get(`ball|${BALL_R}`);
   if (s) return s;
   const size = (BALL_R + 2) * 2;
   const [c, g] = makeCanvas(size, size);
@@ -779,7 +922,7 @@ function ballSprite() {
   g.strokeStyle = "#000";
   g.stroke();
   s = { c, size };
-  spriteCache.set("ball", s);
+  spriteCache.set(`ball|${BALL_R}`, s);
   return s;
 }
 
@@ -1216,6 +1359,26 @@ function clampToCanvas(p) {
 // Disco temporal para no crear objetos nuevos en cada choque
 const tmpDisc = { x: 0, y: 0, vx: 0, vy: 0, r: PLAYER_R, inv: 0 };
 
+// Miniatura de un mapa para elegirlo
+function MapPreview({ id }) {
+  const futsal = id === "futsal";
+  return (
+    <svg viewBox="0 0 120 64" className="w-full rounded-lg block">
+      <rect width="120" height="64" fill={futsal ? "#14171b" : "#6f8a58"} />
+      <rect x={futsal ? 6 : 8} y={futsal ? 6 : 8} width={futsal ? 108 : 104} height={futsal ? 52 : 48}
+        fill={futsal ? "#1f2328" : "none"} stroke={futsal ? "#d6deea" : "#fff"} strokeOpacity={0.8} strokeWidth="1" />
+      <line x1="60" y1={futsal ? 6 : 8} x2="60" y2={futsal ? 58 : 56} stroke={futsal ? "#d6deea" : "#fff"} strokeOpacity={0.8} strokeWidth="1" />
+      <circle cx="60" cy="32" r={futsal ? 9 : 8} fill="none" stroke={futsal ? "#d6deea" : "#fff"} strokeOpacity={0.8} strokeWidth="1" />
+      {futsal ? null : [[8, 25], [8, 39], [112, 25], [112, 39]].map(([x, y]) => (
+        <circle key={`${x}${y}`} cx={x} cy={y} r="1.6" fill={x < 60 ? "#ffcccc" : "#ccccff"} stroke="#000" strokeWidth="0.4" />
+      ))}
+      <circle cx="40" cy="32" r="3.2" fill={RED} stroke="#000" strokeWidth="0.5" />
+      <circle cx="80" cy="32" r="3.2" fill={BLUE} stroke="#000" strokeWidth="0.5" />
+      <circle cx="60" cy="32" r={futsal ? 1.3 : 1.8} fill="#fff" stroke="#000" strokeWidth="0.4" />
+    </svg>
+  );
+}
+
 export default function Haxball({ embed }) {
   const [user, setUser] = useState(null);
   const [playerName, setPlayerName] = useState("");
@@ -1226,6 +1389,9 @@ export default function Haxball({ embed }) {
   const [lobbyRooms, setLobbyRooms] = useState([]); // salas públicas
   const [, setLobbyTick] = useState(0); // para refrescar la lista cada poco
   const [selectedTeam, setSelectedTeam] = useState("red");
+  const [selectedMap, setSelectedMap] = useState("classic"); // mapa al crear la sala
+  const [mapId, setMapId] = useState(currentMap); // mapa de la sala (para redibujar el canvas)
+  const [chooseMap, setChooseMap] = useState(false); // (AulaChat) la sala no existe: elegir mapa
   const [chatMessage, setChatMessage] = useState("");
   const [copied, setCopied] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -1369,18 +1535,34 @@ export default function Haxball({ embed }) {
   useEffect(() => {
     if (!embed || !user || roomId || autoJoined.current) return;
     autoJoined.current = true;
-    (async () => {
-      try {
-        const snap = await get(ref(db, `rooms/${embed.code}/meta`));
-        if (!snap.exists()) { await createRoom(embed.code); return; }
-        // al equipo con menos jugadores
-        const ps = (await get(ref(db, `rooms/${embed.code}/players`))).val() || {};
-        const reds = Object.values(ps).filter((p) => p.team === "red").length;
-        const blues = Object.values(ps).filter((p) => p.team === "blue").length;
-        await joinRoom(embed.code, reds <= blues ? "red" : "blue");
-      } catch (e) { console.error(e); }
-    })();
+    enterEmbedRoom(null);
   }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // (AulaChat) Entra en la sala de esta partida. Si aún no existe, primero se elige
+  // el mapa (pickedMap = null) y después se crea con ese mapa.
+  const enterEmbedRoom = async (pickedMap) => {
+    try {
+      const snap = await get(ref(db, `rooms/${embed.code}/meta`));
+      if (!snap.exists()) {
+        if (!pickedMap) { setChooseMap(true); return; }
+        setChooseMap(false);
+        await createRoom(embed.code, pickedMap);
+        return;
+      }
+      // Ya la ha creado otro (con su mapa): entro al equipo con menos jugadores
+      setChooseMap(false);
+      const ps = (await get(ref(db, `rooms/${embed.code}/players`))).val() || {};
+      const reds = Object.values(ps).filter((p) => p.team === "red").length;
+      const blues = Object.values(ps).filter((p) => p.team === "blue").length;
+      await joinRoom(embed.code, reds <= blues ? "red" : "blue");
+    } catch (e) { console.error(e); }
+  };
+
+  // (host) Cambiar de mapa en mitad de la sala: todos se recolocan con un saque
+  const changeMap = (id) => {
+    if (!amHost || !MAPS[id] || id === currentMap || !kickoffFn.current) return;
+    kickoffFn.current({ map: id });
+  };
 
   // Dentro de AulaChat: avisar del resultado al acabar el partido
   const lastResult = useRef("");
@@ -1526,6 +1708,13 @@ export default function Haxball({ embed }) {
         return;
       }
       const m = snap.val();
+      // Mapa de la sala: lo aplico antes que nada (medidas, física y dibujo)
+      if ((m.map || "classic") !== currentMap) {
+        applyMap(m.map || "classic");
+        setMapId(currentMap);
+        recRef.current = [];
+        replayRef.current = null;
+      }
       setMeta(m);
       metaNow.current = m;
       setVersionWarn((m.v || 0) !== GAME_VERSION);
@@ -2120,7 +2309,8 @@ export default function Haxball({ embed }) {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d", { alpha: false });
-    const field = buildField();
+    let field = buildField();
+    let fieldMap = currentMap;
     const uid = user.uid;
     const base = `rooms/${roomId}`;
 
@@ -2419,6 +2609,8 @@ export default function Haxball({ embed }) {
     // ----------------------------------------------------
     const replayBall = (hb, tEnd, tickRate, out, meOk) => {
       const tickMs = 1000 / tickRate;
+      rb.r = BALL_R;
+      rb.inv = BALL_INV_MASS;
       rb.x = hb.x;
       rb.y = hb.y;
       rb.vx = hb.vx;
@@ -2633,6 +2825,10 @@ export default function Haxball({ embed }) {
       frameNow.current = now;
       const dt = Math.min((now - last) / 1000, 0.1);
       last = now;
+      if (fieldMap !== currentMap) {
+        field = buildField();
+        fieldMap = currentMap;
+      }
       const tickRate = 60 * speedRef.current;
       const host = isHost.current;
       const bits = readBits(now);
@@ -3048,8 +3244,10 @@ export default function Haxball({ embed }) {
     sy: r1(pos.y),
   });
 
-  const createRoom = async (codeArg) => {
+  const createRoom = async (codeArg, mapArg) => {
     if (!user) return;
+    const mapChoice = applyMap(typeof mapArg === "string" ? mapArg : selectedMap);
+    setMapId(mapChoice);
     const name = (embed?.name || playerName).trim();
     if (!name) return alert("Por favor ingresa tu nombre");
     localStorage.setItem("haxball_player_name", name);
@@ -3066,6 +3264,7 @@ export default function Haxball({ embed }) {
       const pos = spawnPos(selectedTeam, 0);
       await set(ref(db, `rooms/${code}`), {
         meta: {
+          map: mapChoice,
           hostId: user.uid,
           scoreRed: 0,
           scoreBlue: 0,
@@ -3116,6 +3315,8 @@ export default function Haxball({ embed }) {
       if (count >= MAX_PLAYERS) {
         return alert(`La sala está llena (máximo ${MAX_PLAYERS} jugadores).`);
       }
+      // El mapa de la sala, antes de calcular dónde aparezco
+      setMapId(applyMap(snap.val().map || "classic"));
       const team = teamArg || selectedTeam;
       if (teamArg) setSelectedTeam(teamArg);
       const rank = Object.entries(current).filter(
@@ -3362,7 +3563,31 @@ export default function Haxball({ embed }) {
       </header>
 
       {!roomId && embed ? (
-        <main className="flex-1 flex items-center justify-center text-slate-400 font-bold">⚽ Entrando en el campo…</main>
+        chooseMap ? (
+          <main className="flex-1 flex items-center justify-center p-6">
+            <div className="w-full max-w-2xl space-y-5 text-center">
+              <h2 className="text-2xl font-black text-white">Elige el mapa</h2>
+              <div className="grid sm:grid-cols-2 gap-4">
+                {[
+                  { id: "classic", desc: "El de siempre: campo verde, balón normal." },
+                  { id: "futsal", desc: "Campo grande y oscuro, balón pequeño y rápido, postes casi invisibles." },
+                ].map((o) => (
+                  <button
+                    key={o.id}
+                    onClick={() => enterEmbedRoom(o.id)}
+                    className="group bg-slate-900 border-2 border-slate-800 hover:border-emerald-400 rounded-2xl p-4 text-left transition"
+                  >
+                    <MapPreview id={o.id} />
+                    <div className="mt-3 text-white font-black text-lg">{MAPS[o.id].label}</div>
+                    <div className="text-xs text-slate-400">{o.desc}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </main>
+        ) : (
+          <main className="flex-1 flex items-center justify-center text-slate-400 font-bold">⚽ Entrando en el campo…</main>
+        )
       ) : !roomId ? (
         <main className="flex-1 flex items-center justify-center p-6 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-black">
           <div className="w-full max-w-5xl flex flex-col lg:flex-row gap-6 items-stretch justify-center">
@@ -3461,8 +3686,30 @@ export default function Haxball({ embed }) {
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
+                  Mapa
+                </label>
+                <div className="grid grid-cols-2 gap-2 text-xs font-bold">
+                  {MAP_IDS.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setSelectedMap(id)}
+                      className={`py-2 rounded-xl border transition ${
+                        selectedMap === id
+                          ? "bg-emerald-500/15 border-emerald-500 text-emerald-300"
+                          : "bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700"
+                      }`}
+                    >
+                      {MAPS[id].label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <button
-                onClick={createRoom}
+                onClick={() => createRoom(null, selectedMap)}
                 disabled={!user}
                 className="w-full bg-gradient-to-r from-emerald-400 to-lime-400 hover:from-emerald-300 hover:to-lime-300 disabled:opacity-50 text-slate-950 font-black py-4 rounded-2xl shadow-xl shadow-emerald-500/20 flex items-center justify-center gap-2 transition transform active:scale-95"
               >
@@ -3607,6 +3854,21 @@ export default function Haxball({ embed }) {
                   >
                     🎬 {meta?.replays !== false ? "REPLAY" : "SIN REPLAY"}
                   </button>
+                  {MAP_IDS.map((id) => (
+                    <button
+                      key={id}
+                      onClick={() => changeMap(id)}
+                      disabled={!amHost}
+                      title={amHost ? "Cambiar de mapa (saque desde el centro)" : "Solo el host puede cambiar el mapa"}
+                      className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black transition ${
+                        mapId === id
+                          ? "bg-sky-400 text-slate-950"
+                          : "text-slate-400 enabled:hover:text-white disabled:opacity-60"
+                      }`}
+                    >
+                      {MAPS[id].label.toUpperCase()}
+                    </button>
+                  ))}
                   {SPEEDS.map((p) => (
                     <button
                       key={p.val}
@@ -3638,7 +3900,7 @@ export default function Haxball({ embed }) {
             </div>
 
             {/* Campo */}
-            <div className="relative rounded-2xl overflow-hidden border-4 border-slate-800 shadow-2xl w-full max-w-[900px]">
+            <div className="relative rounded-2xl overflow-hidden border-4 border-slate-800 shadow-2xl w-full" style={{ maxWidth: CW }} data-map={mapId}>
               <canvas
                 ref={canvasRef}
                 width={CW * DPR}
