@@ -3838,6 +3838,27 @@ export default function Haxball({ embed }) {
                 </span>
                 <div
                   className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800"
+                  title={amHost ? "Mapa del campo" : "Solo el host puede cambiar el mapa"}
+                >
+                  <span className="px-1.5 text-[10px] font-black text-slate-500">MAPA</span>
+                  {MAP_IDS.map((id) => (
+                    <button
+                      key={id}
+                      onClick={() => changeMap(id)}
+                      disabled={!amHost}
+                      title={amHost ? `Cambiar al mapa ${MAPS[id].label} (saque desde el centro)` : "Solo el host puede cambiar el mapa"}
+                      className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black transition ${
+                        mapId === id
+                          ? "bg-sky-400 text-slate-950"
+                          : "text-slate-400 enabled:hover:text-white disabled:opacity-60"
+                      }`}
+                    >
+                      {id === "futsal" ? "⬛ FUTSAL" : "🟩 VERDE"}
+                    </button>
+                  ))}
+                </div>
+                <div
+                  className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800"
                   title={
                     amHost
                       ? "Velocidad del juego"
@@ -3854,21 +3875,6 @@ export default function Haxball({ embed }) {
                   >
                     🎬 {meta?.replays !== false ? "REPLAY" : "SIN REPLAY"}
                   </button>
-                  {MAP_IDS.map((id) => (
-                    <button
-                      key={id}
-                      onClick={() => changeMap(id)}
-                      disabled={!amHost}
-                      title={amHost ? "Cambiar de mapa (saque desde el centro)" : "Solo el host puede cambiar el mapa"}
-                      className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black transition ${
-                        mapId === id
-                          ? "bg-sky-400 text-slate-950"
-                          : "text-slate-400 enabled:hover:text-white disabled:opacity-60"
-                      }`}
-                    >
-                      {MAPS[id].label.toUpperCase()}
-                    </button>
-                  ))}
                   {SPEEDS.map((p) => (
                     <button
                       key={p.val}
