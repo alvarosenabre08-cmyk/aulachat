@@ -88,6 +88,13 @@ const PLAYER_DAMPING = 0.96;
 const BALL_DAMPING = 0.99;
 const KICK_STRENGTH = 5;
 const KICK_DIST = 7; // margen extra para alcanzar el balón al chutar (Haxball: 4)
+// Calidad de vida: apuntar y pasar
+const AIM_ASSIST_DEG = 35; // el chut gira hasta 35° hacia la dirección que pulsas
+const KICK_KEEP_SIDE = 0.25; // al chutar, el balón conserva solo un 25% del efecto lateral (va donde apuntas)
+const PASS_ASSIST_DEG = 18; // si un compañero está a menos de 18° del chut, el balón va a él
+const PASS_MIN_DIST = 70;
+const PASS_MAX_DIST = 520;
+const KICK_BUFFER_TICKS = 14; // chut pulsado un pelín antes de llegar al balón: sigue valiendo (~0,2 s)
 const PLAYER_INV_MASS = 0.5; // el jugador pesa el doble que el balón
 const BALL_INV_MASS = 1;
 
@@ -107,7 +114,7 @@ const REST_NET = 0.05;
 // Versión del juego: si una sala se creó con otra versión, los datos no encajan
 // (pasa si alguien no recarga la página después de un cambio). Súbela al cambiar
 // el formato de los datos.
-const GAME_VERSION = 22; // 22: versión integrada en AulaChat
+const GAME_VERSION = 23; // 23: apuntar, pases y menos retraso
 const MAX_PLAYERS = 12; // 6 contra 6
 const SYNC_MS = 33; // 30 envíos/s
 const SYNC_MS_CROWDED = 50; // 20 envíos/s cuando hay más de 8 jugadores
@@ -892,7 +899,8 @@ function renderGame(
   particles,
   fx,
   myUid,
-  kickTeam
+  kickTeam,
+  aim
 ) {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.save();
@@ -972,6 +980,49 @@ function renderGame(
     ctx.globalAlpha = 1;
   }
 
+  // Línea de apuntar: hacia dónde saldría tu chut ahora mismo
+  if (aim) {
+    const a = aim.inReach ? 0.75 : 0.35;
+    const sx = ball.x + aim.x * (BALL_R + 3);
+    const sy = ball.y + aim.y * (BALL_R + 3);
+    const tp = aim.target && players[aim.target];
+    let ex;
+    let ey;
+    if (tp) {
+      const tx = tp.dx ?? tp.x;
+      const ty = tp.dy ?? tp.y;
+      const dd = Math.hypot(tx - ball.x, ty - ball.y);
+      ex = ball.x + aim.x * Math.max(dd - PLAYER_R - 4, 20);
+      ey = ball.y + aim.y * Math.max(dd - PLAYER_R - 4, 20);
+      ctx.beginPath();
+      ctx.arc(tx, ty, PLAYER_R + 5, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(253,224,71,${a})`;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    } else {
+      ex = ball.x + aim.x * 80;
+      ey = ball.y + aim.y * 80;
+    }
+    ctx.strokeStyle = tp ? `rgba(253,224,71,${a})` : `rgba(255,255,255,${a})`;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Punta de flecha
+    const hx = -aim.y;
+    const hy = aim.x;
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.beginPath();
+    ctx.moveTo(ex + aim.x * 8, ey + aim.y * 8);
+    ctx.lineTo(ex + hx * 5, ey + hy * 5);
+    ctx.lineTo(ex - hx * 5, ey - hy * 5);
+    ctx.closePath();
+    ctx.fill();
+  }
+
   drawSprite(ctx, ballSprite(), ball.x, ball.y);
 
   // Partículas
@@ -997,6 +1048,90 @@ function renderGame(
 
 // Balón "fijo" para cuando está atrapado entre el jugador y la pared
 const stuckBall = { x: 0, y: 0, vx: 0, vy: 0, r: BALL_R, inv: 0 };
+
+// ----------------------------------------------------
+// Dirección del chut (igual en el host, en tu pantalla y en la línea de apuntar)
+// 1) Sale según dónde tocas el balón (como en Haxball)
+// 2) Gira hasta AIM_ASSIST_DEG hacia la dirección que estás pulsando
+// 3) Si queda cerca de un compañero, se ajusta a él (anticipando su carrera)
+// ----------------------------------------------------
+function kickVector(p, bits, b, players, selfId, out) {
+  const dx = b.x - p.x;
+  const dy = b.y - p.y;
+  const d = Math.hypot(dx, dy) || 1;
+  let nx = dx / d;
+  let ny = dy / d;
+  let ix = 0;
+  let iy = 0;
+  if (bits & BIT_UP) iy -= 1;
+  if (bits & BIT_DOWN) iy += 1;
+  if (bits & BIT_LEFT) ix -= 1;
+  if (bits & BIT_RIGHT) ix += 1;
+  if (ix !== 0 || iy !== 0) {
+    const il = Math.hypot(ix, iy);
+    ix /= il;
+    iy /= il;
+    const dot = nx * ix + ny * iy;
+    if (dot > -0.1) {
+      // nunca hacia atrás: solo corrige si pulsas más o menos hacia el balón
+      const ang = Math.atan2(nx * iy - ny * ix, dot);
+      const max = (AIM_ASSIST_DEG * Math.PI) / 180;
+      const rot = Math.max(-max, Math.min(max, ang));
+      const c = Math.cos(rot);
+      const sn = Math.sin(rot);
+      const rx = nx * c - ny * sn;
+      const ry = nx * sn + ny * c;
+      nx = rx;
+      ny = ry;
+    }
+  }
+  out.power = 1;
+  out.target = null;
+  if (p.team && players) {
+    let best = Math.cos((PASS_ASSIST_DEG * Math.PI) / 180);
+    for (const id in players) {
+      if (id === selfId) continue;
+      const o = players[id];
+      if (!o || o.team !== p.team || o.stale) continue;
+      const dist = Math.hypot(o.x - b.x, o.y - b.y);
+      if (dist < PASS_MIN_DIST || dist > PASS_MAX_DIST) continue;
+      // Pase al hueco: hacia donde va a estar (no hacia donde está)
+      const t = Math.min(dist / 4, 30);
+      const lx = o.x + (o.vx || 0) * t - b.x;
+      const ly = o.y + (o.vy || 0) * t - b.y;
+      const ll = Math.hypot(lx, ly) || 1;
+      const cos = (lx * nx + ly * ny) / ll;
+      if (cos > best) {
+        best = cos;
+        out.target = id;
+        out.tx = lx / ll;
+        out.ty = ly / ll;
+        out.dist = dist;
+      }
+    }
+    if (out.target) {
+      nx = out.tx;
+      ny = out.ty;
+      // Pases cortos un poco más suaves para poder controlarlos
+      out.power = Math.min(1, Math.max(0.7, 0.7 + out.dist / 900));
+    }
+  }
+  out.x = nx;
+  out.y = ny;
+  return out;
+}
+
+// Aplica el chut: el balón sale en la dirección elegida (sin apenas efecto lateral)
+function applyKick(b, kv) {
+  const along = b.vx * kv.x + b.vy * kv.y;
+  const sx = (b.vx - along * kv.x) * KICK_KEEP_SIDE;
+  const sy = (b.vy - along * kv.y) * KICK_KEEP_SIDE;
+  const power = KICK_STRENGTH * kv.power * BALL_INV_MASS;
+  const sp = Math.max(along + power, power * 0.6);
+  b.vx = kv.x * sp + sx;
+  b.vy = kv.y * sp + sy;
+}
+const kickTmp = { x: 0, y: 0, power: 1, target: null, tx: 0, ty: 0, dist: 0 };
 
 // Física de un jugador según sus teclas (igual en el host y en tu pantalla)
 function stepPlayer(p, bits) {
@@ -1101,7 +1236,7 @@ export default function Haxball({ embed }) {
   const [netInfo, setNetInfo] = useState(null); // estado de la conexión directa
   const [versionWarn, setVersionWarn] = useState(false);
   // Modo de red: "sync" (todo en el mismo instante, como Haxball) o "predict" (tu jugador predicho)
-  const [netMode, setNetMode] = useState(() => localStorage.getItem("hx_netmode") || "sync");
+  const [netMode, setNetMode] = useState(() => localStorage.getItem("hx_netmode2") || "predict");
   const predictMeRef = useRef(netMode === "predict");
   predictMeRef.current = netMode === "predict";
   const [handoff, setHandoff] = useState(false); // "cambiando de host…"
@@ -1543,7 +1678,7 @@ export default function Haxball({ embed }) {
       const p = ents.current[id];
       if (p) {
         // Cada pulsación de chutar cuenta aunque haya sido muy rápida
-        if (p.lastKc !== null && v.kc > p.lastKc) p.kickPending = 10;
+        if (p.lastKc !== null && v.kc > p.lastKc) p.kickPending = KICK_BUFFER_TICKS;
         p.lastKc = v.kc;
       }
     };
@@ -1581,7 +1716,7 @@ export default function Haxball({ embed }) {
         const p = id && ents.current[id];
         if (!p) continue;
         if (id === uid) {
-          hostMe.current = { t: lt, x: sp.x, y: sp.y, vx: sp.vx, vy: sp.vy };
+          hostMe.current = { t: lt, x: sp.x, y: sp.y, vx: sp.vx, vy: sp.vy, fresh: true };
           const hs = hostMeHist.current.snaps;
           if (!hs.length || lt > hs[hs.length - 1].t) {
             hs.push({ t: lt, x: sp.x, y: sp.y, vx: sp.vx, vy: sp.vy });
@@ -1974,6 +2109,12 @@ export default function Haxball({ embed }) {
     const ballOff = { x: 0, y: 0 }; // pequeña corrección visual que se va apagando
     let prevHb = null;
     let attachW = 0; // (invitado) 1 = el balón se dibuja pegado a mi jugador (conducción)
+    let predW = 0; // (invitado) 1 = el balón se dibuja con mi chut ya aplicado (sin esperar al host)
+    let predHoldUntil = 0;
+    let lagMs = 120; // (invitado) con cuánto retraso me ve el host (se calcula solo)
+    const recErr = { x: 0, y: 0, vx: 0, vy: 0 }; // (invitado) corrección pendiente
+    const recTmp = { x: 0, y: 0, vx: 0, vy: 0 };
+    const aimInfo = { x: 0, y: 0, target: null, inReach: false };
     let myLastKc = kickPresses.current;
 
     // Teclas que estoy pulsando ahora mismo
@@ -2069,7 +2210,7 @@ export default function Haxball({ embed }) {
       // Mis propias pulsaciones de chutar
       const me = all[uid];
       if (me && kickPresses.current > myLastKc) {
-        me.kickPending = 10;
+        me.kickPending = KICK_BUFFER_TICKS;
         myLastKc = kickPresses.current;
       }
 
@@ -2088,6 +2229,7 @@ export default function Haxball({ embed }) {
           // Si no llegan sus teclas en 1,5 s (se ha caído), se queda quieto
           if (inp && nowMs - inp.at < 1500) pb = inp.bits;
         }
+        p.bits = pb;
         p.isKicking = !!(pb & BIT_KICK);
         if (!p.isKicking && !(p.kickPending > 0)) p.kickReady = true;
         stepPlayer(p, pb);
@@ -2122,8 +2264,7 @@ export default function Haxball({ embed }) {
           const dy = b.y - p.y;
           const d = Math.hypot(dx, dy);
           if (d > 0 && d < PLAYER_R + BALL_R + KICK_DIST) {
-            b.vx += (dx / d) * KICK_STRENGTH * BALL_INV_MASS;
-            b.vy += (dy / d) * KICK_STRENGTH * BALL_INV_MASS;
+            applyKick(b, kickVector(p, p.bits || 0, b, all, id, kickTmp));
             p.kickReady = false;
             p.kickPending = 0;
             b.k = (b.k || 0) + 1;
@@ -2172,14 +2313,16 @@ export default function Haxball({ embed }) {
       if (!me) return;
       guestMoveMe(me, bits, tickRate);
       // Guardo dónde estoy en cada paso (para recalcular el balón con mis movimientos)
-      myHist.push({ t: tickTime, x: me.x, y: me.y, vx: me.vx, vy: me.vy });
+      myHist.push({ t: tickTime, x: me.x, y: me.y, vx: me.vx, vy: me.vy, bits });
       if (myHist.length > 90) myHist.shift();
       // Chut pulsado: lo apunto (el host lo aplicará cuando le llegue)
       if (kickPresses.current > myLastKc) {
         myLastKc = kickPresses.current;
-        myKicks.push({ t: tickTime, k0: lastKickCount.current ?? 0 });
         const b = ball.current;
-        if (Math.hypot(b.x - me.x, b.y - me.y) < PLAYER_R + BALL_R + KICK_DIST + 4) {
+        const dBall = Math.hypot(b.x - me.x, b.y - me.y);
+        // near: el balón está cerca, así que mi chut seguramente le da (se dibuja al momento)
+        myKicks.push({ t: tickTime, k0: lastKickCount.current ?? 0, near: dBall < PLAYER_R + BALL_R + KICK_DIST + 30 });
+        if (dBall < PLAYER_R + BALL_R + KICK_DIST + 4) {
           lastLocalKick.current = performance.now();
           sounds.playKick();
         }
@@ -2196,6 +2339,7 @@ export default function Haxball({ embed }) {
         out.y = a0.y;
         out.vx = a0.vx || 0;
         out.vy = a0.vy || 0;
+        out.bits = a0.bits || 0;
         return out;
       }
       const last = arr[n - 1];
@@ -2205,6 +2349,7 @@ export default function Haxball({ embed }) {
         out.y = last.y + (last.vy || 0) * ticks;
         out.vx = last.vx || 0;
         out.vy = last.vy || 0;
+        out.bits = last.bits || 0;
         return out;
       }
       let i = n - 1;
@@ -2216,6 +2361,7 @@ export default function Haxball({ embed }) {
       out.y = lerp(a.y, c.y, f);
       out.vx = lerp(a.vx || 0, c.vx || 0, f);
       out.vy = lerp(a.vy || 0, c.vy || 0, f);
+      out.bits = c.bits || 0;
       return out;
     };
 
@@ -2248,6 +2394,8 @@ export default function Haxball({ embed }) {
             meDisc.y = m.y;
             meDisc.vx = m.vx;
             meDisc.vy = m.vy;
+            meDisc.team = ents.current[uid]?.team;
+            const mBits = m.bits || 0;
             // Mis chuts pendientes (igual que el host: una vez, en cuanto llegue al balón)
             for (const k of myKicks) {
               if (k.used || ti < k.t || ti - k.t > 350) continue;
@@ -2255,8 +2403,7 @@ export default function Haxball({ embed }) {
               const dy = rb.y - meDisc.y;
               const d = Math.hypot(dx, dy);
               if (d > 0 && d < PLAYER_R + BALL_R + KICK_DIST) {
-                rb.vx += (dx / d) * KICK_STRENGTH * BALL_INV_MASS;
-                rb.vy += (dy / d) * KICK_STRENGTH * BALL_INV_MASS;
+                applyKick(rb, kickVector(meDisc, mBits, rb, ents.current, uid, kickTmp));
                 k.used = true;
               }
             }
@@ -2307,28 +2454,82 @@ export default function Haxball({ embed }) {
       applyKickoffLimits(me, metaNow.current);
       clampToCanvas(me);
 
-      // Corrección suave hacia donde me tiene el host (él manda)
+      // Corrección hacia donde me tiene el host (él manda), SIN tirones hacia atrás:
+      // comparo su foto con dónde estaba YO cuando él calculó esa foto (no con ahora),
+      // así al cambiar de dirección no me arrastra a la posición vieja.
       const hm = hostMe.current;
       if (hm) {
-        const age = Math.min(
-          Math.max(((Date.now() - hm.t) / 1000) * tickRate + 3, 0),
-          15
-        );
-        const tx = hm.x + hm.vx * age;
-        const ty = hm.y + hm.vy * age;
-        const ex = tx - me.x;
-        const ey = ty - me.y;
-        if (ex * ex + ey * ey > 60 * 60) {
-          me.x = me.px = tx;
-          me.y = me.py = ty;
-          me.vx = hm.vx;
-          me.vy = hm.vy;
-        } else {
-          me.x += ex * 0.08;
-          me.y += ey * 0.08;
-          me.vx += (hm.vx - me.vx) * 0.08;
-          me.vy += (hm.vy - me.vy) * 0.08;
+        const tickMs = 1000 / tickRate;
+        if (hm.fresh) {
+          hm.fresh = false;
+          if (myHist.length < 10) {
+            recErr.x = recErr.y = 0;
+            me.x = me.px = hm.x;
+            me.y = me.py = hm.y;
+            me.vx = hm.vx;
+            me.vy = hm.vy;
+          } else {
+            // ¿Con cuánto retraso me ve el host? Lo busco comparando su foto con mi historial
+            let bestL = 0;
+            let bestD = Infinity;
+            let worstD = 0;
+            for (let L = 0; L <= 30; L++) {
+              const s = sampleAt(myHist, hm.t - L * tickMs, tickRate, recTmp);
+              const dd = (s.x - hm.x) ** 2 + (s.y - hm.y) ** 2;
+              if (dd < bestD) {
+                bestD = dd;
+                bestL = L;
+              }
+              if (dd > worstD) worstD = dd;
+            }
+            if (worstD > 12 * 12 && bestD < 18 * 18) {
+              lagMs += (bestL * tickMs - lagMs) * 0.15;
+            }
+            const s = sampleAt(myHist, hm.t - lagMs, tickRate, recTmp);
+            const ex = hm.x - s.x;
+            const ey = hm.y - s.y;
+            if (ex * ex + ey * ey > 60 * 60) {
+              // Muy lejos (choque fuerte, saque...): me coloco donde dice el host
+              const age = Math.min(Math.max(((Date.now() - hm.t) / 1000) * tickRate, 0), 15);
+              me.x = me.px = hm.x + hm.vx * age;
+              me.y = me.py = hm.y + hm.vy * age;
+              me.vx = hm.vx;
+              me.vy = hm.vy;
+              recErr.x = recErr.y = recErr.vx = recErr.vy = 0;
+              myHist.length = 0;
+            } else {
+              recErr.x = ex;
+              recErr.y = ey;
+              recErr.vx = hm.vx - s.vx;
+              recErr.vy = hm.vy - s.vy;
+            }
+          }
         }
+        // Aplico la corrección poco a poco (y también a mi historial, para no repetirla)
+        const cx = recErr.x * 0.12;
+        const cy = recErr.y * 0.12;
+        if (cx !== 0 || cy !== 0) {
+          me.x += cx;
+          me.y += cy;
+          for (let i = 0; i < myHist.length; i++) {
+            myHist[i].x += cx;
+            myHist[i].y += cy;
+          }
+          recErr.x -= cx;
+          recErr.y -= cy;
+        }
+        const cvx = recErr.vx * 0.1;
+        const cvy = recErr.vy * 0.1;
+        me.vx += cvx;
+        me.vy += cvy;
+        if (cvx !== 0 || cvy !== 0) {
+          for (let i = 0; i < myHist.length; i++) {
+            myHist[i].vx += cvx;
+            myHist[i].vy += cvy;
+          }
+        }
+        recErr.vx -= cvx;
+        recErr.vy -= cvy;
       }
 
 
@@ -2435,38 +2636,25 @@ export default function Haxball({ embed }) {
         const meNow = all[uid];
         const meOk = !!meNow && !meNow.stale && myHist.length > 0;
         // Chuts ya confirmados por el host o muy viejos: fuera
-        while (myKicks.length && wallNow - myKicks[0].t > 600) myKicks.shift();
-        if (hb && predictRef.current) {
+        while (myKicks.length && wallNow - myKicks[0].t > 600) {
+          if (myKicks.shift().near) predHoldUntil = wallNow + 200;
+        }
+        if (hb) {
           for (let i = myKicks.length - 1; i >= 0; i--) {
-            if ((hb.k || 0) > myKicks[i].k0 && hb.t >= myKicks[i].t) myKicks.splice(i, 1);
-          }
-          replayBall(hb, wallNow, tickRate, rOut, meOk);
-          if (prevHb && prevHb.t !== hb.t) {
-            // Ha llegado una foto nueva del host: si cambia algo, lo suavizo
-            replayBall(prevHb, wallNow, tickRate, rOld, meOk);
-            const ox = rOld.x - rOut.x;
-            const oy = rOld.y - rOut.y;
-            if (ox * ox + oy * oy < 90 * 90) {
-              ballOff.x += ox;
-              ballOff.y += oy;
-            } else {
-              ballOff.x = 0;
-              ballOff.y = 0;
+            if ((hb.k || 0) > myKicks[i].k0 && hb.t >= myKicks[i].t) {
+              if (myKicks[i].near) predHoldUntil = wallNow + 250;
+              myKicks.splice(i, 1);
             }
           }
-          prevHb = hb;
-          const dec = Math.exp(-dt * 14);
-          ballOff.x *= dec;
-          ballOff.y *= dec;
-          b.x = rOut.x + ballOff.x;
-          b.y = rOut.y + ballOff.y;
-          b.vx = rOut.vx;
-          b.vy = rOut.vy;
-        } else {
+        }
+        // Cuando chuto, el balón sale al momento en mi pantalla (sin esperar al host)
+        const predActive =
+          predictRef.current || (predictMeRef.current && myKicks.some((k) => k.near)) || wallNow < predHoldUntil;
+        if (!predictMeRef.current) predHoldUntil = 0;
+        predW += ((predActive ? 1 : 0) - predW) * (1 - Math.exp(-dt * (predActive ? 35 : 7)));
+        if (predW < 0.002) predW = 0;
+        {
           // Balón del host tal cual, un poco en el pasado (como los demás jugadores)
-          prevHb = null;
-          ballOff.x = 0;
-          ballOff.y = 0;
           interpPlayer(b, renderT, tickRate);
           // Conducción: si el host me ve tocando el balón, lo dibujo pegado a mi
           // jugador tal y como lo veo yo (misma posición relativa que en el host).
@@ -2492,6 +2680,35 @@ export default function Haxball({ embed }) {
               b.y = lerp(b.y, ay, attachW);
             }
           } else attachW = 0;
+        }
+        if (hb && predW > 0) {
+          replayBall(hb, wallNow, tickRate, rOut, meOk);
+          if (prevHb && prevHb.t !== hb.t) {
+            // Ha llegado una foto nueva del host: si cambia algo, lo suavizo
+            replayBall(prevHb, wallNow, tickRate, rOld, meOk);
+            const ox = rOld.x - rOut.x;
+            const oy = rOld.y - rOut.y;
+            if (ox * ox + oy * oy < 90 * 90) {
+              ballOff.x += ox;
+              ballOff.y += oy;
+            } else {
+              ballOff.x = 0;
+              ballOff.y = 0;
+            }
+          }
+          prevHb = hb;
+          const dec = Math.exp(-dt * 14);
+          ballOff.x *= dec;
+          ballOff.y *= dec;
+          // Mezcla: balón del host (en el pasado) → balón con mi chut (al momento)
+          b.x = lerp(b.x, rOut.x + ballOff.x, predW);
+          b.y = lerp(b.y, rOut.y + ballOff.y, predW);
+          b.vx = lerp(b.vx, rOut.vx, predW);
+          b.vy = lerp(b.vy, rOut.vy, predW);
+        } else {
+          prevHb = null;
+          ballOff.x = 0;
+          ballOff.y = 0;
         }
         b.px = b.x;
         b.py = b.y;
@@ -2542,6 +2759,24 @@ export default function Haxball({ embed }) {
         // Repetición del gol
         if (renderReplay(ctx, field, rp, now, uid)) { replayRef.current = null; setReplayOn(false); }
       } else {
+        // Línea de apuntar: solo cuando estoy cerca del balón
+        let aim = null;
+        const meA = all[uid];
+        if (meA && !meA.stale && meA.team) {
+          const mx = meA.dx ?? meA.x;
+          const my = meA.dy ?? meA.y;
+          const reach = PLAYER_R + BALL_R + KICK_DIST;
+          const dBall = Math.hypot(b.x - mx, b.y - my);
+          if (dBall < reach + 22) {
+            kickTmp.target = null;
+            const kv = kickVector({ x: mx, y: my, team: meA.team }, bits, b, all, uid, kickTmp);
+            aimInfo.x = kv.x;
+            aimInfo.y = kv.y;
+            aimInfo.target = kv.target;
+            aimInfo.inReach = dBall < reach;
+            aim = aimInfo;
+          }
+        }
         renderGame(
           ctx,
           field,
@@ -2550,7 +2785,8 @@ export default function Haxball({ embed }) {
           particles.current,
           fx.current,
           uid,
-          km.kickoffActive ? km.kickoffTeam || "red" : null
+          km.kickoffActive ? km.kickoffTeam || "red" : null,
+          aim
         );
         // Grabo lo que se ve (para la repetición), salvo mientras se espera a la repetición
         if (!rp) {
@@ -2962,12 +3198,12 @@ export default function Haxball({ embed }) {
           {roomId && (
             <select
               value={netMode}
-              onChange={(e) => { setNetMode(e.target.value); localStorage.setItem("hx_netmode", e.target.value); }}
+              onChange={(e) => { setNetMode(e.target.value); localStorage.setItem("hx_netmode2", e.target.value); }}
               className="bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-300 px-2 py-2"
-              title="Sincronizado: tú, el balón y los demás se ven en el mismo instante (como Haxball). Predicción: tu jugador responde al momento pero el balón puede verse descolocado."
+              title="Predicción (recomendado): tu jugador y tus chuts responden al momento. Sincronizado: todo se ve en el mismo instante que en el host, pero tus teclas tardan lo que tarde la conexión."
             >
+              <option value="predict">Red: predicción (sin retraso)</option>
               <option value="sync">Red: sincronizado</option>
-              <option value="predict">Red: predicción</option>
             </select>
           )}
           {roomId && (
@@ -3411,6 +3647,10 @@ export default function Haxball({ embed }) {
                 <span>
                   Chutar: <strong className="text-amber-400">ESPACIO</strong> o{" "}
                   <strong className="text-amber-400">X</strong>
+                </span>
+                <span title="Al chutar, el balón gira hasta 35° hacia donde pulsas. Si la línea se pone amarilla, el pase va directo a ese compañero.">
+                  Apuntar: mantén la <strong className="text-slate-200">dirección</strong> al chutar ·{" "}
+                  <span className="text-yellow-300 font-bold">amarillo</span> = pase al compañero
                 </span>
                 {netInfo && (netInfo.host ? netInfo.total > 0 : true) && (
                   <span
