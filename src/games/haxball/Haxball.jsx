@@ -91,7 +91,7 @@ const KICK_DIST = 7; // margen extra para alcanzar el balón al chutar (Haxball:
 // Calidad de vida: apuntar y pasar
 const AIM_ASSIST_DEG = 35; // el chut gira hasta 35° hacia la dirección que pulsas
 const KICK_KEEP_SIDE = 0.25; // al chutar, el balón conserva solo un 25% del efecto lateral (va donde apuntas)
-const PASS_ASSIST_DEG = 18; // si un compañero está a menos de 18° del chut, el balón va a él
+const PASS_ASSIST_DEG = 25; // si un compañero está a menos de 25° del chut, el balón va a él
 const PASS_MIN_DIST = 70;
 const PASS_MAX_DIST = 520;
 const KICK_BUFFER_TICKS = 14; // chut pulsado un pelín antes de llegar al balón: sigue valiendo (~0,2 s)
@@ -114,7 +114,7 @@ const REST_NET = 0.05;
 // Versión del juego: si una sala se creó con otra versión, los datos no encajan
 // (pasa si alguien no recarga la página después de un cambio). Súbela al cambiar
 // el formato de los datos.
-const GAME_VERSION = 24; // 24: red más estable con varios jugadores (probado con simulador)
+const GAME_VERSION = 25; // 25: pase más amplio y conducción al momento sin ser host
 const MAX_PLAYERS = 12; // 6 contra 6
 const SYNC_MS = 33; // 30 envíos/s
 const SYNC_MS_CROWDED = 50; // 20 envíos/s cuando hay más de 8 jugadores
@@ -1725,6 +1725,9 @@ export default function Haxball({ embed }) {
       lastTouchSids.current = { last: v.tl, prev: v.tp };
       const bs = b.snaps;
       if (!bs.length || lt > bs[bs.length - 1].t) {
+        // Salto enorme (saque tras gol): aparece directamente, sin cruzar el campo volando
+        const lb = bs[bs.length - 1];
+        if (lb && (lb.x - v.ball.x) ** 2 + (lb.y - v.ball.y) ** 2 > 100 * 100) bs.length = 0;
         bs.push({ t: lt, x: v.ball.x, y: v.ball.y, vx: v.ball.vx, vy: v.ball.vy, k: v.k });
         if (bs.length > 20) bs.shift();
       }
@@ -1751,6 +1754,8 @@ export default function Haxball({ embed }) {
         }
         const s = p.snaps;
         if (!s.length || lt > s[s.length - 1].t) {
+          const ls = s[s.length - 1];
+          if (ls && (ls.x - sp.x) ** 2 + (ls.y - sp.y) ** 2 > 80 * 80) s.length = 0; // recolocado (saque)
           s.push({ t: lt, x: sp.x, y: sp.y, vx: sp.vx, vy: sp.vy });
           if (s.length > 20) s.shift();
         }
@@ -2143,6 +2148,7 @@ export default function Haxball({ embed }) {
     let attachW = 0; // (invitado) 1 = el balón se dibuja pegado a mi jugador (conducción)
     let predW = 0; // (invitado) 1 = el balón se dibuja con mi chut ya aplicado (sin esperar al host)
     let predHoldUntil = 0;
+    let dribbling = false; // (invitado) llevo el balón pegado
     let lagMs = 120; // (invitado) con cuánto retraso me ve el host (se calcula solo)
     let renderDelay = 50; // (invitado) cuánto en el pasado dibujo a los demás (se adapta a la red)
     let renderDelayAt = 0;
@@ -2591,7 +2597,7 @@ export default function Haxball({ embed }) {
       // Sin predicción del balón: mi jugador no puede meterse dentro del balón
       // tal y como lo veo (así nunca lo atravieso, por ejemplo contra la pared)
       // (Mientras conduzco, el balón se dibuja pegado a mí y no hace falta)
-      if (predictMeRef.current && !predictRef.current && attachW < 0.05) {
+      if (predictMeRef.current && !predictRef.current && attachW < 0.05 && predW < 0.5) {
         const b = ball.current;
         if (Number.isFinite(b.x)) {
           stuckBall.x = b.x;
@@ -2725,8 +2731,18 @@ export default function Haxball({ embed }) {
           }
         }
         // Cuando chuto, el balón sale al momento en mi pantalla (sin esperar al host)
+        // Conducción: si llevo el balón pegado, también lo calculo yo al momento
+        // (si no, lo veo donde estaba hace ~0,1 s y al girar de lado se "despega")
+        const meP = all[uid];
+        if (meP && predictMeRef.current && !meP.stale && Number.isFinite(b.x)) {
+          const dm = Math.hypot(b.x - meP.x, b.y - meP.y);
+          if (dm < PLAYER_R + BALL_R + 12) dribbling = true;
+          else if (dm > PLAYER_R + BALL_R + 30) dribbling = false;
+        } else dribbling = false;
         const predActive =
-          predictRef.current || (predictMeRef.current && myKicks.some((k) => k.near)) || wallNow < predHoldUntil;
+          predictRef.current ||
+          (predictMeRef.current && (myKicks.some((k) => k.near) || dribbling)) ||
+          wallNow < predHoldUntil;
         if (!predictMeRef.current) predHoldUntil = 0;
         predW += ((predActive ? 1 : 0) - predW) * (1 - Math.exp(-dt * (predActive ? 35 : 7)));
         if (predW < 0.002) predW = 0;
