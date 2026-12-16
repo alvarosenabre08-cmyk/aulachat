@@ -114,7 +114,7 @@ const REST_NET = 0.05;
 // Versión del juego: si una sala se creó con otra versión, los datos no encajan
 // (pasa si alguien no recarga la página después de un cambio). Súbela al cambiar
 // el formato de los datos.
-const GAME_VERSION = 25; // 25: pase más amplio y conducción al momento sin ser host
+const GAME_VERSION = 26; // 26: balón pegado al conducir sin ser host (sin hueco)
 const MAX_PLAYERS = 12; // 6 contra 6
 const SYNC_MS = 33; // 30 envíos/s
 const SYNC_MS_CROWDED = 50; // 20 envíos/s cuando hay más de 8 jugadores
@@ -2802,6 +2802,24 @@ export default function Haxball({ embed }) {
           prevHb = null;
           ballOff.x = 0;
           ballOff.y = 0;
+        }
+        // Conducción sin ser host: si el host me ve con el balón pegado, lo dibujo pegado
+        // a la misma distancia que él (la predicción dejaba un hueco de unos 5 px y el
+        // balón parecía flotar y despegarse). La dirección sí es la de mi predicción.
+        {
+          const hmD = hostMe.current;
+          const hbD = hsn[hsn.length - 1];
+          if (dribbling && predW > 0.05 && hmD && hbD && meP) {
+            const hd = Math.hypot(hbD.x - hmD.x, hbD.y - hmD.y);
+            const rx = b.x - meP.dx;
+            const ry = b.y - meP.dy;
+            const rl = Math.hypot(rx, ry) || 1;
+            if (hd < PLAYER_R + BALL_R + 4 && rl < PLAYER_R + BALL_R + 16) {
+              const want = Math.max(PLAYER_R + BALL_R, hd);
+              b.x = lerp(b.x, meP.dx + (rx / rl) * want, predW);
+              b.y = lerp(b.y, meP.dy + (ry / rl) * want, predW);
+            }
+          }
         }
         // Solo para dibujar: el balón nunca se pinta "dentro" de un jugador
         // (pasa al mezclar el balón predicho con jugadores dibujados un poco en el pasado)
